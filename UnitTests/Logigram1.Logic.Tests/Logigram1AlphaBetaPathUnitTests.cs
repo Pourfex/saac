@@ -8,6 +8,7 @@ namespace Logigram1.Logic.Tests
 {
     using System;
     using System.Collections.Generic;
+    using System.Numerics;
     using Microsoft.Psi;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
     using SAAC.Logigram1;
@@ -42,7 +43,12 @@ namespace Logigram1.Logic.Tests
             Assert.AreEqual("ab-gazed:", Logigram1AlphaBetaPathUnit.GazedStatusPrefix);
             Assert.AreEqual("ab-not-gazed:", Logigram1AlphaBetaPathUnit.NotGazedStatusPrefix);
             Assert.AreEqual(38587, Logigram1AlphaBetaPathUnit.CreationMs);
+            Assert.AreEqual(2000, Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
             Assert.AreEqual(2000, Logigram1AlphaBetaPathUnit.SelectPairMs);
+            Assert.AreEqual(3000, Logigram1AlphaBetaPathUnit.GazeWindowMs);
+            Assert.AreEqual(250, Logigram1AlphaBetaPathUnit.GazeDwellMs);
+            Assert.AreEqual(0.0f, Logigram1AlphaBetaPathUnit.RaycastRadiusM);
+            Assert.AreEqual(3.0f, Logigram1AlphaBetaPathUnit.RaycastMaxDistanceM);
         }
 
         [TestMethod]
@@ -131,6 +137,61 @@ namespace Logigram1.Logic.Tests
             }
         }
 
+        /// <summary>
+        /// Multi-battery Idle primes on the ordered stream must not OT-bump an earlier battery's ab-entry.
+        /// </summary>
+        [TestMethod]
+        public void Entry_AfterPerBatteryIdlePrimes_KeepsEntryOtInsideEarlierBattery()
+        {
+            var states = new List<(LogigramState State, DateTime Ot)>();
+            DateTime start = UniqueStart();
+            DateTime battery0End = start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000);
+            DateTime battery1Start = start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000);
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (40, start, battery0End),
+                (41, battery1Start, battery1Start.AddSeconds(30)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastGaze = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Entry_AfterPerBatteryIdlePrimes_KeepsEntryOtInsideEarlierBattery)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do((state, envelope) => states.Add((CloneState(state), envelope.OriginatingTime)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.IdlePrimeTopic, 40), start),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastGaze),
+                            (new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.IdlePrimeTopic, 41), battery1Start),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+            }
+
+            var entry = states.Find(s =>
+                s.State.BatteryId == 40
+                && s.State.PersonId == 1
+                && s.State.Status != null
+                && s.State.Status.StartsWith("ab-entry:", StringComparison.Ordinal));
+            Assert.IsNotNull(entry.State, "Battery 40 should emit ab-entry.");
+            Assert.IsTrue(
+                entry.Ot <= battery1Start,
+                $"Entry OT {entry.Ot:o} must stay at/before later battery Idle prime {battery1Start:o}, not OT-bump past it.");
+            Assert.IsTrue(
+                (entry.Ot - entryTime).Duration() <= TimeSpan.FromTicks(2),
+                $"Entry OT {entry.Ot:o} should be Validation+EntryNoCreateMs {entryTime:o}.");
+        }
+
         [TestMethod]
         public void OrderedTopicInput_AcceptsEntryTopics_WithoutOutcomes()
         {
@@ -203,14 +264,15 @@ namespace Logigram1.Logic.Tests
         {
             var states = new List<LogigramState>();
             DateTime start = UniqueStart();
-            // Scope must cover Validation + CREATION_MS emit time.
+            // Scope must cover Validation + EntryNoCreateMs emit time.
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (7, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (7, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime selectTime = start.AddSeconds(1);
             DateTime validationTime = start.AddSeconds(1).AddMilliseconds(500);
-            DateTime pastDeadline = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastGazeWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
 
             using (Pipeline pipeline = Pipeline.Create(nameof(this.Entry_NoCreateWithinCreationMs_EmitsAbEntry_WithBaseline)))
             {
@@ -227,7 +289,7 @@ namespace Logigram1.Logic.Tests
                         {
                             (new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), selectTime),
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, System.Numerics.Vector3>(false, default)), pastDeadline),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastGazeWindow),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
@@ -256,11 +318,11 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (8, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (8, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime validationTime = start.AddSeconds(1);
             DateTime moduleInWindow = validationTime.AddMilliseconds(1000);
-            DateTime pastDeadline = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 1);
+            DateTime pastDeadline = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 1);
 
             using (Pipeline pipeline = Pipeline.Create(nameof(this.Entry_CreateInWindow_StaysIdle_NoEntryState)))
             {
@@ -303,10 +365,12 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (9, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (9, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime validationTime = start.AddSeconds(1);
-            DateTime moduleAfterWindow = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime moduleAfterWindow = entryTime.AddMilliseconds(1);
+            DateTime pastGazeWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
 
             using (Pipeline pipeline = Pipeline.Create(nameof(this.Entry_NewModuleJustAfterCreationMs_StillEnters)))
             {
@@ -320,6 +384,7 @@ namespace Logigram1.Logic.Tests
                         {
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
                             (new AlphaBetaPathTopicEvent("Module status", new ValueTuple<int, string>(99, "OK")), moduleAfterWindow),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastGazeWindow),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
@@ -341,7 +406,7 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (10, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (10, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime validationTime = start.AddSeconds(1);
 
@@ -378,7 +443,7 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (11, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (11, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime validationTime = start.AddSeconds(1);
 
@@ -418,7 +483,7 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (12, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (12, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime selectTime = start.AddSeconds(1);
             DateTime validationTime = selectTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 1);
@@ -453,7 +518,7 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (13, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (13, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime moduleFirst = start.AddMilliseconds(100);
             DateTime validationTime = start.AddSeconds(1);
@@ -493,7 +558,7 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (14, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (14, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime validationTime = start.AddSeconds(1);
 
@@ -531,10 +596,10 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (15, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 10000)),
+                (15, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
             };
             DateTime validationTime = start.AddSeconds(1);
-            DateTime pastDeadline = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 1);
+            DateTime pastDeadline = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 1);
             DateTime secondValidation = pastDeadline.AddMilliseconds(100);
 
             using (Pipeline pipeline = Pipeline.Create(nameof(this.Entry_SecondValidationAfterEntry_DoesNotReEmit)))
@@ -566,7 +631,7 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (16, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (16, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime validationTime = start.AddSeconds(1);
             DateTime lateSelect = validationTime.AddMilliseconds(500);
@@ -601,10 +666,10 @@ namespace Logigram1.Logic.Tests
             DateTime start = UniqueStart();
             var scopes = new List<(int, DateTime, DateTime)>
             {
-                (17, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs + 5000)),
+                (17, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 5000)),
             };
             DateTime validationTime = start.AddSeconds(2);
-            DateTime expectedEntry = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.CreationMs);
+            DateTime expectedEntry = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
 
             using (Pipeline pipeline = Pipeline.Create(nameof(this.Entry_StateOriginatingTime_EqualsValidationPlusCreationMs)))
             {
@@ -637,9 +702,368 @@ namespace Logigram1.Logic.Tests
             DateTime actual = entryTimes[0];
             Assert.IsTrue(
                 actual == expectedEntry || actual == expectedEntry.AddTicks(1),
-                $"Entry OT {actual:o} should equal Validation+CreationMs {expectedEntry:o} (tick bump only on collision).");
+                $"Entry OT {actual:o} should equal Validation+EntryNoCreateMs {expectedEntry:o} (tick bump only on collision).");
             Assert.IsTrue(actual >= expectedEntry);
             Assert.IsTrue((actual - expectedEntry) <= TimeSpan.FromTicks(1));
+        }
+
+        [TestMethod]
+        public void Gaze_CumulativeDwellOnSameSide_EmitsAbGazed()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (30, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime boundsTime = start.AddMilliseconds(100);
+            DateTime gazeA = entryTime.AddMilliseconds(100);
+            DateTime gazeB = entryTime.AddMilliseconds(100 + Logigram1AlphaBetaPathUnit.GazeDwellMs);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Gaze_CumulativeDwellOnSameSide_EmitsAbGazed)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), boundsTime),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), gazeA),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), gazeB),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+                Assert.AreEqual(1, unit.GazedEmitCount);
+                Assert.AreEqual(0, unit.NotGazedEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 1
+                && s.BatteryId == 30
+                && s.Status != null
+                && s.Status.StartsWith("ab-gazed:", StringComparison.Ordinal)));
+            Assert.IsFalse(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void Gaze_WindowEndsWithoutDwell_EmitsAbNotGazed()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (31, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Gaze_WindowEndsWithoutDwell_EmitsAbNotGazed)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastWindow),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+                Assert.AreEqual(0, unit.GazedEmitCount);
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 1
+                && s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void Gaze_WrongSideHits_DoNotCreditDwell()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (32, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Gaze_WrongSideHits_DoNotCreditDwell)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            // Generateur2 only — ray from Person1 would hit if same-side label check were wrong.
+                            (ObjectBound("Generateur2", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), entryTime.AddMilliseconds(100)),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), entryTime.AddMilliseconds(100 + Logigram1AlphaBetaPathUnit.GazeDwellMs)),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastWindow),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+                Assert.AreEqual(0, unit.GazedEmitCount);
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 1
+                && s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+            Assert.IsFalse(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-gazed:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void Gaze_TrailingDeadlineCredit_EmitsAbGazed()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (34, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            // Single hit leaves DwellMs at 0 (< GazeDwellMs); trailing credit through Deadline crosses threshold.
+            DateTime hitTime = entryTime.AddMilliseconds(100);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Gaze_TrailingDeadlineCredit_EmitsAbGazed)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), hitTime),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastWindow),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+                Assert.AreEqual(1, unit.GazedEmitCount);
+                Assert.AreEqual(0, unit.NotGazedEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 1
+                && s.BatteryId == 34
+                && s.Status != null
+                && s.Status.StartsWith("ab-gazed:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void Gaze_Person2_Flush_EmitsAbNotGazed()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (35, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Gaze_Person2_Flush_EmitsAbNotGazed)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (new AlphaBetaPathTopicEvent("M2-Validation", true), validationTime),
+                            (new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.CreationWindowFlushTopic, true), validationTime.AddMilliseconds(1)),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+                Assert.AreEqual(0, unit.GazedEmitCount);
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 2
+                && s.BatteryId == 35
+                && s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+            Assert.IsFalse(states.Exists(s =>
+                s.PersonId == 1
+                && s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void Gaze_Person2_CumulativeDwell_EmitsAbGazed()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (36, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime gazeA = entryTime.AddMilliseconds(100);
+            DateTime gazeB = entryTime.AddMilliseconds(100 + Logigram1AlphaBetaPathUnit.GazeDwellMs);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Gaze_Person2_CumulativeDwell_EmitsAbGazed)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur2", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M2-Validation", true), validationTime),
+                            (GazeHead("2-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), gazeA),
+                            (GazeHead("2-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), gazeB),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+                Assert.AreEqual(1, unit.GazedEmitCount);
+                Assert.AreEqual(0, unit.NotGazedEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 2
+                && s.BatteryId == 36
+                && s.Status != null
+                && s.Status.StartsWith("ab-gazed:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void Gaze_FlushWhileWindowOpen_EmitsAbNotGazed()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (33, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.Gaze_FlushWhileWindowOpen_EmitsAbNotGazed)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.CreationWindowFlushTopic, true), validationTime.AddMilliseconds(1)),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.EntryEmitCount);
+                Assert.AreEqual(0, unit.GazedEmitCount);
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void GazeSphereRaycast_HitsAabbAlongForward()
+        {
+            Vector3 origin = new Vector3(0, 0, 0);
+            Vector3 forward = GazeSphereRaycast.EulerDegreesToForward(new Vector3(0, 0, 0));
+            Assert.IsTrue(forward.Y > 0.9f, "Euler (0,0,0) must be Unity-style +Y forward.");
+            Assert.IsTrue(Math.Abs(forward.X) < 0.1f);
+            Assert.IsTrue(Math.Abs(forward.Z) < 0.1f);
+
+            // Place a box on the forward axis within maxDistance.
+            Vector3 center = origin + (forward * 1.5f);
+            Vector3 size = new Vector3(0.5f, 0.5f, 0.5f);
+            Assert.IsTrue(
+                GazeSphereRaycast.SphereRaycastAabb(
+                    origin,
+                    forward,
+                    center,
+                    size,
+                    radius: 0f,
+                    maxDistance: 3f,
+                    out float hitDist));
+            Assert.IsTrue(hitDist >= 0f && hitDist <= 3f);
+
+            Assert.IsFalse(
+                GazeSphereRaycast.SphereRaycastAabb(
+                    origin,
+                    forward,
+                    center: origin + (forward * 5f),
+                    size,
+                    radius: 0f,
+                    maxDistance: 3f,
+                    out _));
+        }
+
+        private static AlphaBetaPathTopicEvent ObjectBound(string name, Vector3 center, Vector3 size)
+        {
+            return new AlphaBetaPathTopicEvent("ObjectBound", new ValueTuple<string, Vector3, Vector3>(name, center, size));
+        }
+
+        private static AlphaBetaPathTopicEvent GazeHead(string topic, Vector3 origin, bool eulerLookingPlusZ)
+        {
+            // Euler (0,0,0) → +Y; pitch +90° rotates +Y onto +Z (System.Numerics yaw/pitch/roll).
+            Vector3 euler = eulerLookingPlusZ ? new Vector3(90f, 0f, 0f) : new Vector3(-90f, 0f, 0f);
+            return new AlphaBetaPathTopicEvent(topic, Tuple.Create(origin, euler));
         }
 
         private static string FlattenExceptionMessage(Exception exception)

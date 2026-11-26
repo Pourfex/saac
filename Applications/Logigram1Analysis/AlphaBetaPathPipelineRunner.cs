@@ -17,9 +17,9 @@ namespace Logigram1Analysis
     using SAAC.Logigram1.Logic;
 
     /// <summary>
-    /// Sibling Analysis runner for <c>Logigram1.AlphaBetaPath</c>: Idle prime + OT-ordered ENTRY topics
-    /// → entry States. Does not rewrite <see cref="FirstUnitPipelineRunner"/> / Gamma OT-merge / Outcome writer.
-    /// When Gamma already wrote the analysis store, merges Idle + entry States onto the shared
+    /// Sibling Analysis runner for <c>Logigram1.AlphaBetaPath</c>: Idle prime + OT-ordered topics
+    /// → entry + gaze States. Does not rewrite <see cref="FirstUnitPipelineRunner"/> / Gamma OT-merge / Outcome writer.
+    /// When Gamma already wrote the analysis store, merges AlphaBeta States onto the shared
     /// <see cref="LogigramState.StreamName"/> without dropping Gamma State/Outcome (one persist surface).
     /// </summary>
     public static class AlphaBetaPathPipelineRunner
@@ -28,12 +28,13 @@ namespace Logigram1Analysis
         public const string AnalysisStoreName = FirstUnitPipelineRunner.AnalysisStoreName;
 
         /// <summary>
-        /// Runs AlphaBetaPath Idle + entry FSM and persists stamped <c>ab-idle:</c> / <c>ab-entry:</c> State.
+        /// Runs AlphaBetaPath Idle + entry + gaze FSM and persists stamped
+        /// <c>ab-idle:</c> / <c>ab-entry:</c> / <c>ab-gazed:</c> / <c>ab-not-gazed:</c> State.
         /// When <paramref name="preserveExistingAnalysisStore"/> is true, rewrites the store with
         /// existing Gamma State/Outcome plus new AlphaBeta States (no clear-clobber of Gamma).
         /// When false, clear-before-write like the Gamma runner (AlphaBeta-only enable).
         /// </summary>
-        /// <param name="dataset">Loaded input Dataset (ENTRY topics already verified present).</param>
+            /// <param name="dataset">Loaded input Dataset (required AlphaBeta topics already verified present).</param>
         /// <param name="batterySegments">Discovered Spawn→Finish segments for BatteryId stamping.</param>
         /// <param name="resolvedOutputPds">Validated absolute output <c>.pds</c> path.</param>
         /// <param name="inputStorePath">Absolute input Casper <c>.pds</c> (SESSION_ATTR session name).</param>
@@ -96,10 +97,18 @@ namespace Logigram1Analysis
                 AlphaBetaPathTopicOrdering.Order(
                     LoadEntryTopicEvents(dataset, lookup, Logigram1UnitTopicRegistry.AlphaBetaPathRequiredTopics));
 
-            DateTime idlePrimeTime = ResolveIdlePrimeTime(scopes);
-            DateTime flushTime = ResolveFlushTime(orderedEvents, idlePrimeTime);
-            var eventsWithFlush = new List<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)>(orderedEvents.Count + 1);
-            eventsWithFlush.AddRange(orderedEvents);
+            // Idle primes live in the same OT-ordered stream as topics (not a parallel Sequence).
+            // A parallel Idle Sequence was delivering later battery Spawns before early entry posts,
+            // OT-bumping ab-entry:/ab-not-gazed: out of the battery scrub window.
+            var arrivalsWithIdle = new List<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)>(
+                orderedEvents.Count + Math.Max(1, scopes.Count) + 1);
+            arrivalsWithIdle.AddRange(BuildIdlePrimeEvents(scopes));
+            arrivalsWithIdle.AddRange(orderedEvents);
+            IReadOnlyList<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)> timeline =
+                AlphaBetaPathTopicOrdering.Order(arrivalsWithIdle);
+            DateTime flushTime = ResolveFlushTime(timeline, ResolveIdlePrimeTime(scopes));
+            var eventsWithFlush = new List<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)>(timeline.Count + 1);
+            eventsWithFlush.AddRange(timeline);
             eventsWithFlush.Add((
                 new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.CreationWindowFlushTopic, true),
                 flushTime));
@@ -123,9 +132,6 @@ namespace Logigram1Analysis
 
                 // Evidence reserved for later stories — not persisted this story.
                 alphaBeta.EvidenceOut.Do(_ => { });
-
-                Generators.Sequence(pipeline, new[] { (true, idlePrimeTime) })
-                    .PipeTo(alphaBeta.AddIdlePrimeInput());
 
                 Generators.Sequence(pipeline, eventsWithFlush)
                     .PipeTo(alphaBeta.AddOrderedTopicInput());
@@ -222,6 +228,29 @@ namespace Logigram1Analysis
             return earliest != DateTime.MinValue
                 ? earliest
                 : new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        }
+
+        /// <summary>
+        /// Builds Idle-prime topic events at each battery Spawn (Payload = BatteryId). Empty scopes → BatteryId 0.
+        /// </summary>
+        private static IReadOnlyList<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)> BuildIdlePrimeEvents(
+            IReadOnlyList<(int BatteryId, DateTime Start, DateTime End)> scopes)
+        {
+            if (scopes == null || scopes.Count == 0)
+            {
+                return new[]
+                {
+                    (
+                        new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.IdlePrimeTopic, 0),
+                        ResolveIdlePrimeTime(scopes)),
+                };
+            }
+
+            return scopes
+                .Select(scope => (
+                    new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.IdlePrimeTopic, scope.BatteryId),
+                    scope.Start != DateTime.MinValue ? scope.Start : ResolveIdlePrimeTime(scopes)))
+                .ToList();
         }
 
         private static DateTime ResolveFlushTime(
@@ -330,9 +359,24 @@ namespace Logigram1Analysis
                     Collect<bool>(importer, topicName, streamName, sink);
                     break;
 
+                case "ObjectBound":
+                    Collect<ValueTuple<string, Vector3, Vector3>>(importer, topicName, streamName, sink);
+                    break;
+
+                case "1-GazeHeadOrientation":
+                case "2-GazeHeadOrientation":
+                    // Own the tuple: do not keep a reference into importer-owned message state.
+                    Collect<Tuple<Vector3, Vector3>>(
+                        importer,
+                        topicName,
+                        streamName,
+                        sink,
+                        gaze => Tuple.Create(gaze.Item1, gaze.Item2));
+                    break;
+
                 default:
                     throw new InvalidOperationException(
-                        $"No catalogue type mapping for AlphaBeta ENTRY topic \"{topicName}\".");
+                        $"No catalogue type mapping for AlphaBeta topic \"{topicName}\".");
             }
         }
 
@@ -340,11 +384,12 @@ namespace Logigram1Analysis
             PsiImporter importer,
             string topicName,
             string streamName,
-            Action<AlphaBetaPathTopicEvent, DateTime> sink)
+            Action<AlphaBetaPathTopicEvent, DateTime> sink,
+            Func<T, object> copy = null)
         {
             importer.OpenStream<T>(streamName)
                 .Do((payload, envelope) => sink(
-                    new AlphaBetaPathTopicEvent(topicName, payload),
+                    new AlphaBetaPathTopicEvent(topicName, copy != null ? copy(payload) : payload),
                     envelope.OriginatingTime));
         }
 

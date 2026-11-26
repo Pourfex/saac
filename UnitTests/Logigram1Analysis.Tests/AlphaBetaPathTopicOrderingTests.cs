@@ -14,7 +14,8 @@ namespace Logigram1Analysis.Tests
     using SAAC.Logigram1.Logic;
 
     /// <summary>
-    /// ENTRY topic bag must be globally OT-ordered before the AlphaBeta FSM (mirrors Gamma ordering tests).
+    /// AlphaBeta topic bag (entry + gaze + ObjectBound) must be globally OT-ordered before the FSM
+    /// (mirrors Gamma ordering tests).
     /// </summary>
     [TestClass]
     public class AlphaBetaPathTopicOrderingTests
@@ -58,7 +59,7 @@ namespace Logigram1Analysis.Tests
             IReadOnlyList<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)> ordered =
                 AlphaBetaPathTopicOrdering.Order(arrivals);
 
-            // Tie-rank: Porte → Module → Select/Validation (arrival order among rank 2).
+            // Tie-rank: Porte → Module → Select/Validation (arrival order among Select/Validation rank).
             CollectionAssert.AreEqual(
                 new[] { "Porte1 ouverture", "Module status", "M1-Validation", "M1-SelectModule" },
                 ordered.Select(o => o.Event.TopicName).ToArray());
@@ -81,6 +82,27 @@ namespace Logigram1Analysis.Tests
         {
             Assert.AreEqual(0, AlphaBetaPathTopicOrdering.Order(new List<(AlphaBetaPathTopicEvent, DateTime)>()).Count);
             Assert.ThrowsException<ArgumentNullException>(() => AlphaBetaPathTopicOrdering.Order(null));
+        }
+
+        /// <summary>Same-OT: ObjectBound before GazeHead (even when Gaze arrives first), then Module.</summary>
+        [TestMethod]
+        public void Order_SameOriginatingTime_ObjectBoundAndGaze_BeforeModule()
+        {
+            DateTime t = T0.AddSeconds(8);
+            var arrivals = new List<(AlphaBetaPathTopicEvent, DateTime)>
+            {
+                (Event("M1-Validation"), t),
+                (Event("1-GazeHeadOrientation"), t),
+                (Event("ObjectBound"), t),
+                (Event("Module status"), t),
+            };
+
+            IReadOnlyList<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)> ordered =
+                AlphaBetaPathTopicOrdering.Order(arrivals);
+
+            CollectionAssert.AreEqual(
+                new[] { "ObjectBound", "1-GazeHeadOrientation", "Module status", "M1-Validation" },
+                ordered.Select(o => o.Event.TopicName).ToArray());
         }
 
         private static AlphaBetaPathTopicEvent Event(string topic)

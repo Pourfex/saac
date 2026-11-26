@@ -67,9 +67,9 @@ namespace Logigram1Analysis
             GammaPathRequiredTopics.Concat(GammaPathOptionalTopics).ToArray());
 
         /// <summary>
-        /// ENTRY_KNOWN_NOW required topics for <see cref="AlphaBetaPathUnitId"/> (fail loud if absent).
-        /// Non-gaze entry bag only; gaze topics land in story 4.2.
-        /// Spelling matches PSI_EVENTS_README (Validation / Module status / SelectModule / Porte).
+        /// Required topics for <see cref="AlphaBetaPathUnitId"/> (fail loud if absent).
+        /// Entry bag plus gaze: <c>1-GazeHeadOrientation</c> / <c>2-GazeHeadOrientation</c> + <c>ObjectBound</c>.
+        /// Spelling matches PSI_EVENTS_README / Casper (ObjectBound has no space).
         /// </summary>
         public static readonly IReadOnlyList<string> AlphaBetaPathRequiredTopics = Array.AsReadOnly(new[]
         {
@@ -80,6 +80,9 @@ namespace Logigram1Analysis
             "M2-SelectModule",
             "M1-Validation",
             "M2-Validation",
+            "1-GazeHeadOrientation",
+            "2-GazeHeadOrientation",
+            "ObjectBound",
         });
 
         /// <summary>

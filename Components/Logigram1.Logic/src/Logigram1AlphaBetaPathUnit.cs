@@ -8,14 +8,15 @@ namespace SAAC.Logigram1.Logic
 {
     using System;
     using System.Collections.Generic;
+    using System.Numerics;
     using Microsoft.Psi;
     using SAAC.Logigram1;
 
     /// <summary>
     /// <c>Logigram1.AlphaBetaPath</c> — Alpha/Beta path unit.
-    /// Idle prime plus entry: side-keyed Validation → wait <see cref="CreationMs"/>; no new Module-status
-    /// id in-window → emit <c>ab-entry:</c> and remember baseline SelectModule (Decision A / CO_ARRIVAL_2S).
-    /// New Module in-window → stay Idle. No Alpha/Beta Outcomes, gaze, door, or press detectors yet.
+    /// Idle prime + entry (Validation → wait <see cref="EntryNoCreateMs"/>; no new Module → <c>ab-entry:</c>)
+    /// then a <see cref="GazeWindowMs"/> gaze window: cumulative same-side sphere-raycast dwell
+    /// ≥ <see cref="GazeDwellMs"/> → <c>ab-gazed:</c>; else at window end → <c>ab-not-gazed:</c>.
     /// Independent of <see cref="Logigram1GammaPathUnit"/>.
     /// </summary>
     public class Logigram1AlphaBetaPathUnit
@@ -29,26 +30,57 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Status prefix for Entry (AB_ENTRY).</summary>
         public const string EntryStatusPrefix = "ab-entry:";
 
-        /// <summary>Status prefix for Gazed (viz skeleton; FSM in later stories).</summary>
+        /// <summary>Status prefix for Gazed.</summary>
         public const string GazedStatusPrefix = "ab-gazed:";
 
-        /// <summary>Status prefix for Not-gazed (viz skeleton; FSM in later stories).</summary>
+        /// <summary>Status prefix for Not-gazed.</summary>
         public const string NotGazedStatusPrefix = "ab-not-gazed:";
 
         /// <summary>
-        /// Locked creation-window ms (story 4.2 Notes): max Validation→new-Module-status OT, no margin.
+        /// Spike evidence only (story 4.2 Notes): max observed Validation→new-Module-status OT on Casper5.
+        /// Not used by the entry FSM — see <see cref="EntryNoCreateMs"/>.
         /// </summary>
         public const int CreationMs = 38587;
+
+        /// <summary>
+        /// Product entry wait (ms): after Validation true, if no new Module-status id in
+        /// (Val, Val+EntryNoCreateMs], emit <c>ab-entry:</c> at Val+EntryNoCreateMs.
+        /// </summary>
+        public const int EntryNoCreateMs = 2000;
 
         /// <summary>
         /// SELECT_PAIR = CO_ARRIVAL_2S: same-side, same-Battery SelectModule and Validation must co-arrive within this many ms OT.
         /// </summary>
         public const int SelectPairMs = 2000;
 
+        /// <summary>Post-entry gaze window duration (ms).</summary>
+        public const int GazeWindowMs = 3000;
+
+        /// <summary>Cumulative same-side hit dwell required for Gazed (ms).</summary>
+        public const int GazeDwellMs = 250;
+
+        /// <summary>Sphere-raycast radius (m); 0 = pure ray (RAYCAST_RADIUS = KEEP_0).</summary>
+        public const float RaycastRadiusM = 0.0f;
+
+        /// <summary>Sphere-raycast max distance (m).</summary>
+        public const float RaycastMaxDistanceM = 3.0f;
+
+        /// <summary>ObjectBound label for Person 1 (door OR generator collapsed).</summary>
+        public const string Generateur1Label = "Generateur1";
+
+        /// <summary>ObjectBound label for Person 2 (door OR generator collapsed).</summary>
+        public const string Generateur2Label = "Generateur2";
+
         /// <summary>
-        /// Synthetic end-of-sequence topic (Analysis runner). Flushes remaining creation windows offline.
+        /// Synthetic end-of-sequence topic (Analysis runner). Flushes remaining creation / gaze windows offline.
         /// </summary>
         public const string CreationWindowFlushTopic = "__ab-creation-flush__";
+
+        /// <summary>
+        /// Synthetic Idle-prime topic (Analysis runner). Payload = BatteryId; emitted at that battery's Spawn OT
+        /// inside the OT-ordered stream so later Spawns cannot OT-bump earlier entry/gaze States.
+        /// </summary>
+        public const string IdlePrimeTopic = "__ab-idle-prime__";
 
         private readonly Pipeline pipeline;
         private readonly string name;
@@ -65,11 +97,15 @@ namespace SAAC.Logigram1.Logic
             new Dictionary<(int BatteryId, int PersonId), string>();
         private readonly Dictionary<(int BatteryId, int PersonId), (string Selection, DateTime Time)> lastSelectByCycle =
             new Dictionary<(int BatteryId, int PersonId), (string, DateTime)>();
+        private readonly Dictionary<(int BatteryId, int PersonId), PendingGazeWindow> gazeByCycle =
+            new Dictionary<(int BatteryId, int PersonId), PendingGazeWindow>();
+        private readonly Dictionary<string, (Vector3 Center, Vector3 Size)> objectBoundsByName =
+            new Dictionary<string, (Vector3, Vector3)>(StringComparer.Ordinal);
 
         private int topicInputCount;
         private DateTime lastStateOriginatingTime = DateTime.MinValue;
         private DateTime lastEvidenceOriginatingTime = DateTime.MinValue;
-        private bool idleEmitted;
+        private readonly HashSet<int> idleEmittedBatteries = new HashSet<int>();
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Logigram1AlphaBetaPathUnit"/> class.
@@ -117,6 +153,12 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Gets how many entry States were posted (no-create success).</summary>
         public long EntryEmitCount { get; private set; }
 
+        /// <summary>Gets how many Gazed States were posted.</summary>
+        public long GazedEmitCount { get; private set; }
+
+        /// <summary>Gets how many Not-gazed States were posted.</summary>
+        public long NotGazedEmitCount { get; private set; }
+
         /// <summary>
         /// Adds a receiver that primes Idle State emission once (Analysis sibling runner).
         /// Call before the pipeline runs.
@@ -138,8 +180,8 @@ namespace SAAC.Logigram1.Logic
         }
 
         /// <summary>
-        /// Adds one receiver for a globally originating-time-ordered topic sequence (ENTRY topics now;
-        /// gaze later). Consumes <see cref="AlphaBetaPathTopicEvent.Payload"/>.
+        /// Adds one receiver for a globally originating-time-ordered topic sequence.
+        /// Consumes <see cref="AlphaBetaPathTopicEvent.Payload"/>.
         /// </summary>
         /// <returns>The ordered topic receiver.</returns>
         public Receiver<AlphaBetaPathTopicEvent> AddOrderedTopicInput()
@@ -224,10 +266,31 @@ namespace SAAC.Logigram1.Logic
             return null;
         }
 
+        private static int? TryParseGazeSide(string topicName)
+        {
+            if (string.Equals(topicName, "1-GazeHeadOrientation", StringComparison.Ordinal))
+            {
+                return 1;
+            }
+
+            if (string.Equals(topicName, "2-GazeHeadOrientation", StringComparison.Ordinal))
+            {
+                return 2;
+            }
+
+            return null;
+        }
+
+        private static string GenerateurLabelForPerson(int personId)
+        {
+            return personId == 1 ? Generateur1Label : Generateur2Label;
+        }
+
         private void OnTopicEvent(AlphaBetaPathTopicEvent topicEvent, DateTime originatingTime)
         {
             this.TopicHitCount++;
             this.ResolvePendingPastDeadline(originatingTime);
+            this.ResolveGazeWindowsPastDeadline(originatingTime);
 
             string topicName = topicEvent.TopicName;
             object payload = topicEvent.Payload;
@@ -236,6 +299,11 @@ namespace SAAC.Logigram1.Logic
             {
                 case CreationWindowFlushTopic:
                     this.FlushPendingCreationWindows();
+                    this.FlushPendingGazeWindows();
+                    return;
+
+                case IdlePrimeTopic:
+                    this.EmitIdleForBatteryId((int)payload, originatingTime);
                     return;
 
                 case "Module status":
@@ -244,7 +312,7 @@ namespace SAAC.Logigram1.Logic
 
                 case "Porte1 ouverture":
                 case "Porte2 ouverture":
-                    // Streamed this story but unused for entry.
+                    // Streamed; door exits land in later stories.
                     return;
 
                 case "M1-SelectModule":
@@ -257,10 +325,109 @@ namespace SAAC.Logigram1.Logic
                     this.OnValidation((bool)payload, topicName, originatingTime);
                     return;
 
+                case "ObjectBound":
+                    this.OnObjectBound((ValueTuple<string, Vector3, Vector3>)payload);
+                    return;
+
+                case "1-GazeHeadOrientation":
+                case "2-GazeHeadOrientation":
+                    this.OnGazeHeadOrientation((Tuple<Vector3, Vector3>)payload, topicName, originatingTime);
+                    return;
+
                 default:
                     throw new InvalidOperationException(
                         $"Unsupported AlphaBetaPath topic \"{topicName}\".");
             }
+        }
+
+        private void OnObjectBound(ValueTuple<string, Vector3, Vector3> bound)
+        {
+            string name = bound.Item1;
+            if (string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+
+            this.objectBoundsByName[name] = (bound.Item2, bound.Item3);
+        }
+
+        private void OnGazeHeadOrientation(Tuple<Vector3, Vector3> gaze, string topicName, DateTime originatingTime)
+        {
+            int? side = TryParseGazeSide(topicName);
+            if (!side.HasValue || gaze == null)
+            {
+                return;
+            }
+
+            int personId = side.Value;
+
+            // Key by the open window's BatteryId (entry scope), not ResolveBatteryId(gazeOT):
+            // gaze samples can fall outside Spawn→Finish and would miss the pending window.
+            PendingGazeWindow window = this.TryFindOpenGazeWindow(personId, originatingTime);
+            if (window == null)
+            {
+                return;
+            }
+
+            bool hit = this.IsSameSideGenerateurHit(personId, gaze.Item1, gaze.Item2);
+            this.AccumulateGazeDwell(window, hit, originatingTime);
+            if (window.DwellMs >= GazeDwellMs)
+            {
+                this.EmitGazed(window, originatingTime);
+            }
+        }
+
+        private PendingGazeWindow TryFindOpenGazeWindow(int personId, DateTime originatingTime)
+        {
+            foreach (KeyValuePair<(int BatteryId, int PersonId), PendingGazeWindow> pair in this.gazeByCycle)
+            {
+                if (pair.Key.PersonId != personId)
+                {
+                    continue;
+                }
+
+                PendingGazeWindow candidate = pair.Value;
+                if (originatingTime >= candidate.WindowStart && originatingTime <= candidate.Deadline)
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        private bool IsSameSideGenerateurHit(int personId, Vector3 origin, Vector3 eulerDeg)
+        {
+            string label = GenerateurLabelForPerson(personId);
+            if (!this.objectBoundsByName.TryGetValue(label, out (Vector3 Center, Vector3 Size) bounds))
+            {
+                return false;
+            }
+
+            Vector3 forward = GazeSphereRaycast.EulerDegreesToForward(eulerDeg);
+            return GazeSphereRaycast.SphereRaycastAabb(
+                origin,
+                forward,
+                bounds.Center,
+                bounds.Size,
+                RaycastRadiusM,
+                RaycastMaxDistanceM,
+                out _);
+        }
+
+        private void AccumulateGazeDwell(PendingGazeWindow window, bool hit, DateTime originatingTime)
+        {
+            if (window.LastSampleTime.HasValue && window.LastWasHit)
+            {
+                double deltaMs = (originatingTime - window.LastSampleTime.Value).TotalMilliseconds;
+                if (deltaMs > 0)
+                {
+                    window.DwellMs += deltaMs;
+                }
+            }
+
+            window.LastSampleTime = originatingTime;
+            window.LastWasHit = hit;
         }
 
         private void OnModuleStatus(ValueTuple<int, string> moduleStatus, DateTime originatingTime)
@@ -284,9 +451,9 @@ namespace SAAC.Logigram1.Logic
 
                 PendingCreationWindow pending = pair.Value;
 
-                // Window is (Val, Val+CREATION_MS] — exclusive at Validation OT.
+                // Window is (Val, Val+EntryNoCreateMs] — exclusive at Validation OT.
                 if (originatingTime > pending.ValidationTime
-                    && originatingTime <= pending.ValidationTime.AddMilliseconds(CreationMs))
+                    && originatingTime <= pending.ValidationTime.AddMilliseconds(EntryNoCreateMs))
                 {
                     cancelledKeys.Add(pair.Key);
                 }
@@ -380,7 +547,7 @@ namespace SAAC.Logigram1.Logic
             var ready = new List<PendingCreationWindow>();
             foreach (PendingCreationWindow pending in this.pendingByCycle.Values)
             {
-                DateTime deadline = pending.ValidationTime.AddMilliseconds(CreationMs);
+                DateTime deadline = pending.ValidationTime.AddMilliseconds(EntryNoCreateMs);
                 if (originatingTime > deadline)
                 {
                     ready.Add(pending);
@@ -393,6 +560,23 @@ namespace SAAC.Logigram1.Logic
             }
         }
 
+        private void ResolveGazeWindowsPastDeadline(DateTime originatingTime)
+        {
+            var ready = new List<PendingGazeWindow>();
+            foreach (PendingGazeWindow window in this.gazeByCycle.Values)
+            {
+                if (originatingTime > window.Deadline)
+                {
+                    ready.Add(window);
+                }
+            }
+
+            foreach (PendingGazeWindow window in ready)
+            {
+                this.ResolveGazeWindowAtDeadline(window);
+            }
+        }
+
         private void FlushPendingCreationWindows()
         {
             var remaining = new List<PendingCreationWindow>(this.pendingByCycle.Values);
@@ -402,6 +586,44 @@ namespace SAAC.Logigram1.Logic
             }
         }
 
+        private void FlushPendingGazeWindows()
+        {
+            var remaining = new List<PendingGazeWindow>(this.gazeByCycle.Values);
+            foreach (PendingGazeWindow window in remaining)
+            {
+                this.ResolveGazeWindowAtDeadline(window);
+            }
+        }
+
+        private void ResolveGazeWindowAtDeadline(PendingGazeWindow window)
+        {
+            (int BatteryId, int PersonId) key = (window.BatteryId, window.PersonId);
+            if (!this.gazeByCycle.ContainsKey(key))
+            {
+                return;
+            }
+
+            // Credit trailing hit through the deadline when the last sample was still on-target.
+            if (window.LastSampleTime.HasValue && window.LastWasHit)
+            {
+                double deltaMs = (window.Deadline - window.LastSampleTime.Value).TotalMilliseconds;
+                if (deltaMs > 0)
+                {
+                    window.DwellMs += deltaMs;
+                }
+
+                window.LastWasHit = false;
+            }
+
+            if (window.DwellMs >= GazeDwellMs)
+            {
+                this.EmitGazed(window, window.Deadline);
+                return;
+            }
+
+            this.EmitNotGazed(window, window.Deadline);
+        }
+
         private void EnterPath(PendingCreationWindow pending)
         {
             (int BatteryId, int PersonId) key = (pending.BatteryId, pending.PersonId);
@@ -409,9 +631,9 @@ namespace SAAC.Logigram1.Logic
             this.enteredByCycle[key] = true;
             this.baselineSelectByCycle[key] = pending.BaselineSelect ?? string.Empty;
 
-            // Entry State OT = Validation + CREATION_MS (locked wait resolved). Flush before the
+            // Entry State OT = Validation + EntryNoCreateMs. Flush before the
             // deadline (end-of-store) still enters — no further Module can appear offline.
-            DateTime emitTime = pending.ValidationTime.AddMilliseconds(CreationMs);
+            DateTime emitTime = pending.ValidationTime.AddMilliseconds(EntryNoCreateMs);
 
             this.EmitNodeFire(
                 status: $"{EntryStatusPrefix} Validation no-create",
@@ -420,6 +642,48 @@ namespace SAAC.Logigram1.Logic
                 batteryId: pending.BatteryId,
                 personId: pending.PersonId);
             this.EntryEmitCount++;
+
+            this.gazeByCycle[key] = new PendingGazeWindow
+            {
+                BatteryId = pending.BatteryId,
+                PersonId = pending.PersonId,
+                WindowStart = emitTime,
+                Deadline = emitTime.AddMilliseconds(GazeWindowMs),
+            };
+        }
+
+        private void EmitGazed(PendingGazeWindow window, DateTime originatingTime)
+        {
+            (int BatteryId, int PersonId) key = (window.BatteryId, window.PersonId);
+            if (!this.gazeByCycle.Remove(key))
+            {
+                return;
+            }
+
+            this.EmitNodeFire(
+                status: $"{GazedStatusPrefix} Generateur dwell",
+                evidenceId: $"{GazedStatusPrefix}Generateur:dwell",
+                originatingTime: originatingTime,
+                batteryId: window.BatteryId,
+                personId: window.PersonId);
+            this.GazedEmitCount++;
+        }
+
+        private void EmitNotGazed(PendingGazeWindow window, DateTime originatingTime)
+        {
+            (int BatteryId, int PersonId) key = (window.BatteryId, window.PersonId);
+            if (!this.gazeByCycle.Remove(key))
+            {
+                return;
+            }
+
+            this.EmitNodeFire(
+                status: $"{NotGazedStatusPrefix} window end",
+                evidenceId: $"{NotGazedStatusPrefix}window:end",
+                originatingTime: originatingTime,
+                batteryId: window.BatteryId,
+                personId: window.PersonId);
+            this.NotGazedEmitCount++;
         }
 
         private HashSet<int> GetOrCreateSeenModules(int batteryId)
@@ -434,34 +698,38 @@ namespace SAAC.Logigram1.Logic
         }
 
         /// <summary>
-        /// Posts stamped <c>ab-idle:</c> State (+ Evidence) once per PersonId under each Battery scope
-        /// (or BatteryId 0 when scopes are empty). Idempotent for a single pipeline run.
+        /// Legacy IdlePrime receiver: emit idle for batteries whose Spawn equals the prime OT
+        /// (unit tests). Prefer <see cref="IdlePrimeTopic"/> on the ordered stream in Analysis.
         /// </summary>
-        private void EmitIdleStates(DateTime fallbackOriginatingTime)
+        private void EmitIdleStates(DateTime primeOriginatingTime)
         {
-            if (this.idleEmitted)
-            {
-                return;
-            }
-
-            this.idleEmitted = true;
-
             if (this.batteryScopes.Count == 0)
             {
-                this.EmitIdleForBattery(batteryId: 0, fallbackOriginatingTime, personId: 1);
-                this.EmitIdleForBattery(
-                    batteryId: 0,
-                    fallbackOriginatingTime.AddMilliseconds(1),
-                    personId: 2);
+                this.EmitIdleForBatteryId(batteryId: 0, primeOriginatingTime);
                 return;
             }
 
             foreach ((int batteryId, DateTime start, DateTime _) in this.batteryScopes)
             {
-                DateTime time = start != DateTime.MinValue ? start : fallbackOriginatingTime;
-                this.EmitIdleForBattery(batteryId, time, personId: 1);
-                this.EmitIdleForBattery(batteryId, time.AddMilliseconds(1), personId: 2);
+                DateTime time = start != DateTime.MinValue ? start : primeOriginatingTime;
+                if (time != primeOriginatingTime)
+                {
+                    continue;
+                }
+
+                this.EmitIdleForBatteryId(batteryId, time);
             }
+        }
+
+        private void EmitIdleForBatteryId(int batteryId, DateTime originatingTime)
+        {
+            if (!this.idleEmittedBatteries.Add(batteryId))
+            {
+                return;
+            }
+
+            this.EmitIdleForBattery(batteryId, originatingTime, personId: 1);
+            this.EmitIdleForBattery(batteryId, originatingTime.AddMilliseconds(1), personId: 2);
         }
 
         private void EmitIdleForBattery(int batteryId, DateTime originatingTime, int personId)
@@ -516,6 +784,23 @@ namespace SAAC.Logigram1.Logic
             public DateTime ValidationTime { get; set; }
 
             public string BaselineSelect { get; set; }
+        }
+
+        private sealed class PendingGazeWindow
+        {
+            public int BatteryId { get; set; }
+
+            public int PersonId { get; set; }
+
+            public DateTime WindowStart { get; set; }
+
+            public DateTime Deadline { get; set; }
+
+            public double DwellMs { get; set; }
+
+            public DateTime? LastSampleTime { get; set; }
+
+            public bool LastWasHit { get; set; }
         }
     }
 }

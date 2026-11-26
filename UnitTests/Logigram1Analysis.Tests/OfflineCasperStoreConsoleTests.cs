@@ -1419,7 +1419,7 @@ namespace Logigram1Analysis.Tests
                 "Union must be distinct.");
         }
 
-        /// <summary>AlphaBetaPath ENTRY_KNOWN_NOW bag (no gaze); dual-enable filter keeps both ids.</summary>
+        /// <summary>AlphaBetaPath required bag includes gaze + ObjectBound; dual-enable filter keeps both ids.</summary>
         [TestMethod]
         public void UnitTopicRegistry_AlphaBetaPath_EntryKnownNowAndDualFilter()
         {
@@ -1437,10 +1437,13 @@ namespace Logigram1Analysis.Tests
                     "M2-SelectModule",
                     "M1-Validation",
                     "M2-Validation",
+                    "1-GazeHeadOrientation",
+                    "2-GazeHeadOrientation",
+                    "ObjectBound",
                 },
                 topics.ToList());
             CollectionAssert.DoesNotContain(topics.ToList(), "Gaze");
-            CollectionAssert.DoesNotContain(topics.ToList(), "ObjectBound");
+            CollectionAssert.Contains(topics.ToList(), "ObjectBound");
 
             IReadOnlyList<string> runnable = Logigram1UnitTopicRegistry.FilterRunnableUnits(
                 new[]
@@ -1465,6 +1468,21 @@ namespace Logigram1Analysis.Tests
             Assert.IsNull(unknown);
             CollectionAssert.Contains(union.ToList(), "ObjectBound");
             CollectionAssert.Contains(union.ToList(), "M1-Validation");
+            CollectionAssert.Contains(union.ToList(), "1-GazeHeadOrientation");
+
+            // Dual-enable presence union includes gaze, but Gamma attach bag is Gamma unit id / topics only.
+            IReadOnlyList<string> gammaAttach = Logigram1UnitTopicRegistry.TryResolveTopicUnion(
+                new[] { Logigram1UnitTopicRegistry.GammaPathUnitId },
+                out string gammaUnknown);
+            Assert.IsNull(gammaUnknown);
+            CollectionAssert.DoesNotContain(gammaAttach.ToList(), "1-GazeHeadOrientation");
+            CollectionAssert.DoesNotContain(gammaAttach.ToList(), "2-GazeHeadOrientation");
+            Assert.IsTrue(
+                Logigram1UnitTopicRegistry.TryGetRequiredTopics(
+                    Logigram1UnitTopicRegistry.GammaPathUnitId,
+                    out IReadOnlyList<string> gammaRequired));
+            CollectionAssert.DoesNotContain(gammaRequired.ToList(), "1-GazeHeadOrientation");
+            CollectionAssert.DoesNotContain(gammaRequired.ToList(), "2-GazeHeadOrientation");
 
             string shippedConfig = FindShippedLogigram1Json();
             Logigram1Configuration config = Logigram1Configuration.Load(shippedConfig);
@@ -1616,7 +1634,7 @@ namespace Logigram1Analysis.Tests
             }
         }
 
-        /// <summary>AlphaBetaPath: Validation true + new Module in CREATION_MS → stay Idle, no ab-entry.</summary>
+        /// <summary>AlphaBetaPath: Validation true + new Module in EntryNoCreateMs → stay Idle, no ab-entry.</summary>
         [TestMethod]
         public void Run_WithAlphaBetaPath_CreateInWindow_StaysIdle()
         {
@@ -1688,7 +1706,13 @@ namespace Logigram1Analysis.Tests
                     pds,
                     fullScreenWithData: true,
                     area1WithData: false,
-                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics,
+                    logicTopics: Logigram1UnitTopicRegistry.TryResolveTopicUnion(
+                        new[]
+                        {
+                            Logigram1UnitTopicRegistry.GammaPathUnitId,
+                            Logigram1UnitTopicRegistry.AlphaBetaPathUnitId,
+                        },
+                        out _),
                     batterySegments: new List<(int, DateTime, DateTime)>
                     {
                         (15, start, start.AddSeconds(10)),
@@ -1754,7 +1778,13 @@ namespace Logigram1Analysis.Tests
                     pds,
                     fullScreenWithData: true,
                     area1WithData: false,
-                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics,
+                    logicTopics: Logigram1UnitTopicRegistry.TryResolveTopicUnion(
+                        new[]
+                        {
+                            Logigram1UnitTopicRegistry.GammaPathUnitId,
+                            Logigram1UnitTopicRegistry.AlphaBetaPathUnitId,
+                        },
+                        out _),
                     batterySegments: new List<(int, DateTime, DateTime)>
                     {
                         (16, start, start.AddSeconds(60)),
@@ -2355,7 +2385,7 @@ namespace Logigram1Analysis.Tests
             WriteStore(folder, "VideoRemoteApp", new[] { ("FullScreen", fullScreenWithData) }, start);
             WriteStore(folder, "WhisperStreaming", new[] { ("Audio_User_1", true), ("Audio_User_2", true) }, start);
 
-            // Former FirstUnit bag (node 1–2 inputs) vs leave/AABB/wrist bag (node 3 inputs).
+            // Former FirstUnit bag (node 1–2 + AlphaBeta gaze) vs leave/AABB/wrist bag (node 3 inputs).
             var node12TopicSet = new HashSet<string>(StringComparer.Ordinal)
             {
                 "Module status",
@@ -2365,6 +2395,8 @@ namespace Logigram1Analysis.Tests
                 "M2-SelectModule",
                 "M1-Validation",
                 "M2-Validation",
+                "1-GazeHeadOrientation",
+                "2-GazeHeadOrientation",
             };
             var node3TopicSet = new HashSet<string>(StringComparer.Ordinal)
             {
@@ -2601,7 +2633,7 @@ namespace Logigram1Analysis.Tests
                         };
                         if (createInEntryWindow && validationPressed)
                         {
-                            // New id inside AlphaBeta CREATION_MS after Validation → stay Idle.
+                            // New id inside AlphaBeta EntryNoCreateMs after Validation → stay Idle.
                             moduleMessages.Add(
                                 (new ValueTuple<int, string>(2, "OK"), validationTime.AddMilliseconds(500)));
                         }
@@ -2649,6 +2681,27 @@ namespace Logigram1Analysis.Tests
                         Generators.Sequence(
                                 pipeline,
                                 new[] { (validationPressed, validationTime.AddMilliseconds(10)) })
+                            .Write(topic, store);
+                        break;
+
+                    case "1-GazeHeadOrientation":
+                        // Miss-oriented sample so entry fixtures resolve Not-gazed at window end / flush.
+                        Generators.Sequence(
+                                pipeline,
+                                new[]
+                                {
+                                    (Tuple.Create(new Vector3(0, 0, 0), new Vector3(0, 180, 0)), time.AddSeconds(0.3)),
+                                })
+                            .Write(topic, store);
+                        break;
+
+                    case "2-GazeHeadOrientation":
+                        Generators.Sequence(
+                                pipeline,
+                                new[]
+                                {
+                                    (Tuple.Create(new Vector3(10, 0, 0), new Vector3(0, 180, 0)), time.AddSeconds(0.35)),
+                                })
                             .Write(topic, store);
                         break;
 

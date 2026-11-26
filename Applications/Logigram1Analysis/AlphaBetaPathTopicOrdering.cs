@@ -12,14 +12,15 @@ namespace Logigram1Analysis
     using SAAC.Logigram1.Logic;
 
     /// <summary>
-    /// Merges per-topic importer deliveries of the AlphaBeta ENTRY topic bag into one globally
-    /// originating-time-ordered sequence (mirrors <see cref="GammaPathTopicOrdering"/>; does not edit it).
+    /// Merges per-topic importer deliveries of the AlphaBeta topic bag (entry + gaze + ObjectBound)
+    /// into one globally originating-time-ordered sequence (mirrors <see cref="GammaPathTopicOrdering"/>;
+    /// does not edit it).
     /// </summary>
     public static class AlphaBetaPathTopicOrdering
     {
         /// <summary>
-        /// Orders arrivals by originating time (ties: doors first, then Module status, then Select/Validation,
-        /// then arrival order) and makes the times strictly increasing.
+        /// Orders arrivals by originating time (ties: doors/ObjectBound, then GazeHead, then Module status,
+        /// then Select/Validation, then arrival order) and makes the times strictly increasing.
         /// </summary>
         /// <param name="arrivals">Topic hits in arbitrary arrival order with their store originating times.</param>
         /// <returns>The same hits, strictly increasing in originating time.</returns>
@@ -59,21 +60,30 @@ namespace Logigram1Analysis
         {
             switch (topicName)
             {
-                case "Module status":
+                case "1-GazeHeadOrientation":
+                case "2-GazeHeadOrientation":
+                    // After ObjectBound so same-OT bounds are cached before the raycast sample.
                     return 1;
+
+                case "Module status":
+                    return 2;
 
                 case "M1-SelectModule":
                 case "M2-SelectModule":
                 case "M1-Validation":
                 case "M2-Validation":
-                    return 2;
+                    return 3;
 
                 case Logigram1AlphaBetaPathUnit.CreationWindowFlushTopic:
                     // Flush after all real topics at the same OT.
-                    return 3;
+                    return 4;
+
+                case Logigram1AlphaBetaPathUnit.IdlePrimeTopic:
+                    // Idle before doors/ObjectBound at the same Spawn OT.
+                    return -1;
 
                 default:
-                    // Porte: latest-known state, applied first.
+                    // Porte / ObjectBound: latest-known state, applied first.
                     return 0;
             }
         }

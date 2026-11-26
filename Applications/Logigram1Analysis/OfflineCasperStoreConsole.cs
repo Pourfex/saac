@@ -281,7 +281,8 @@ namespace Logigram1Analysis
 
                 try
                 {
-                    // ADD_ON_TOP: Gamma runner unchanged; AlphaBeta sibling merges onto shared State when both run.
+                    // ADD_ON_TOP: Gamma runner gets Gamma topics only (AlphaBeta gaze is not in Gamma Attach).
+                    // AlphaBeta sibling loads its own bag and merges onto shared State when both run.
                     if (gammaPathEnabled)
                     {
                         FirstUnitPipelineRunner.RunAndPersist(
@@ -289,7 +290,7 @@ namespace Logigram1Analysis
                             batterySegments,
                             resolvedOutput,
                             fullPath,
-                            runnableUnits,
+                            new[] { Logigram1UnitTopicRegistry.GammaPathUnitId },
                             scrubDelaySec: scrubDelaySec);
                     }
 
