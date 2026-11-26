@@ -1531,11 +1531,140 @@ namespace Logigram1Analysis.Tests
                         state.Status != null
                         && state.Status.IndexOf("node-1", StringComparison.Ordinal) >= 0),
                     "AlphaBeta-only must not emit Gamma node Status.");
+                Assert.IsFalse(
+                    states.Any(state =>
+                        state.Status != null
+                        && state.Status.StartsWith("ab-entry:", StringComparison.Ordinal)),
+                    "Validation false fixture must not emit ab-entry.");
 
                 Assert.AreEqual(
                     0,
                     ReadAnalysisOutcomesWithTime(outputPds).Count,
                     "AlphaBetaPath must not emit Outcomes this story.");
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
+        /// <summary>AlphaBetaPath: Validation true, no new Module in window → ab-entry State.</summary>
+        [TestMethod]
+        public void Run_WithAlphaBetaPath_NoCreate_PersistsAbEntry()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-ab-entry-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "AbEntry.pds");
+            string configPath = Path.Combine(folder, "logigram1.json");
+            DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.AlphaBetaPathRequiredTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (22, start, start.AddSeconds(60)),
+                    },
+                    validationPressed: true,
+                    createInEntryWindow: false);
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pds)
+                    + ", \"EnabledUnits\": [ \"Logigram1.AlphaBetaPath\" ] }");
+
+                var stdout = new StringWriter();
+                var stderr = new StringWriter();
+                int exit = OfflineCasperStoreConsole.Run(new[] { "--config", configPath }, stdout, stderr);
+
+                Assert.AreEqual(0, exit, stderr.ToString());
+                string outputPds = Path.Combine(folder, "AbEntry.Logigram1Analysis.pds");
+                Assert.IsTrue(File.Exists(outputPds), stdout.ToString());
+
+                var states = ReadAnalysisStates(outputPds);
+                Assert.IsTrue(
+                    states.Any(state =>
+                        state.BatteryId == 22
+                        && state.PersonId == 1
+                        && state.Status != null
+                        && state.Status.StartsWith("ab-entry:", StringComparison.Ordinal)),
+                    "Expected ab-entry: for Person 1 after no-create Validation.");
+                Assert.IsTrue(
+                    states.Any(state =>
+                        state.BatteryId == 22
+                        && state.PersonId == 2
+                        && state.Status != null
+                        && state.Status.StartsWith("ab-entry:", StringComparison.Ordinal)),
+                    "Expected ab-entry: for Person 2 after no-create Validation.");
+                Assert.IsTrue(
+                    states.Any(state =>
+                        state.Status != null
+                        && state.Status.StartsWith("ab-idle:", StringComparison.Ordinal)),
+                    "Idle prime remains.");
+                Assert.AreEqual(
+                    0,
+                    ReadAnalysisOutcomesWithTime(outputPds).Count,
+                    "Entry must not emit Outcomes.");
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
+        /// <summary>AlphaBetaPath: Validation true + new Module in CREATION_MS → stay Idle, no ab-entry.</summary>
+        [TestMethod]
+        public void Run_WithAlphaBetaPath_CreateInWindow_StaysIdle()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-ab-create-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "AbCreate.pds");
+            string configPath = Path.Combine(folder, "logigram1.json");
+            DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.AlphaBetaPathRequiredTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (23, start, start.AddSeconds(60)),
+                    },
+                    validationPressed: true,
+                    createInEntryWindow: true);
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pds)
+                    + ", \"EnabledUnits\": [ \"Logigram1.AlphaBetaPath\" ] }");
+
+                var stdout = new StringWriter();
+                var stderr = new StringWriter();
+                int exit = OfflineCasperStoreConsole.Run(new[] { "--config", configPath }, stdout, stderr);
+
+                Assert.AreEqual(0, exit, stderr.ToString());
+                string outputPds = Path.Combine(folder, "AbCreate.Logigram1Analysis.pds");
+                Assert.IsTrue(File.Exists(outputPds), stdout.ToString());
+
+                var states = ReadAnalysisStates(outputPds);
+                Assert.IsFalse(
+                    states.Any(state =>
+                        state.Status != null
+                        && state.Status.StartsWith("ab-entry:", StringComparison.Ordinal)),
+                    "Create-in-window must not emit ab-entry.");
+                Assert.IsTrue(
+                    states.Any(state =>
+                        state.BatteryId == 23
+                        && state.Status != null
+                        && state.Status.StartsWith("ab-idle:", StringComparison.Ordinal)),
+                    "Expected Idle-only States.");
             }
             finally
             {
@@ -1597,6 +1726,74 @@ namespace Logigram1Analysis.Tests
                     outcomes.Any(outcome =>
                         outcome.Regulation == LogigramRegulation.Gamma && outcome.BatteryId == 15),
                     "Expected Gamma Outcome preserved after AlphaBeta merge.");
+                Assert.IsFalse(
+                    outcomes.Any(outcome =>
+                        outcome.Regulation == LogigramRegulation.Alpha
+                        || outcome.Regulation == LogigramRegulation.Beta),
+                    "No Alpha/Beta Outcomes this story.");
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
+        /// <summary>ADD_ON_TOP dual enable + no-create Validation: Gamma preserved and ab-entry on shared State.</summary>
+        [TestMethod]
+        public void Run_WithGammaAndAlphaBeta_NoCreate_PersistsGammaAndAbEntry()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-dual-entry-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "DualEntry.pds");
+            string configPath = Path.Combine(folder, "logigram1.json");
+            DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (16, start, start.AddSeconds(60)),
+                    },
+                    validationPressed: true,
+                    createInEntryWindow: false);
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pds)
+                    + ", \"EnabledUnits\": [ \"Logigram1.GammaPath\", \"Logigram1.AlphaBetaPath\" ] }");
+
+                var stdout = new StringWriter();
+                var stderr = new StringWriter();
+                int exit = OfflineCasperStoreConsole.Run(new[] { "--config", configPath }, stdout, stderr);
+
+                Assert.AreEqual(0, exit, stderr.ToString());
+                string outputPds = Path.Combine(folder, "DualEntry.Logigram1Analysis.pds");
+                Assert.IsTrue(File.Exists(outputPds), stdout.ToString());
+
+                var states = ReadAnalysisStates(outputPds);
+                Assert.IsTrue(
+                    states.Any(state =>
+                        state.BatteryId == 16
+                        && state.Status != null
+                        && state.Status.IndexOf("node-1", StringComparison.Ordinal) >= 0),
+                    "Expected Gamma node-1 preserved.");
+                Assert.IsTrue(
+                    states.Any(state =>
+                        state.BatteryId == 16
+                        && state.Status != null
+                        && state.Status.StartsWith("ab-entry:", StringComparison.Ordinal)),
+                    "Expected AlphaBeta ab-entry on shared State after no-create.");
+
+                var outcomes = ReadAnalysisOutcomes(outputPds);
+                Assert.IsTrue(
+                    outcomes.Any(outcome =>
+                        outcome.Regulation == LogigramRegulation.Gamma && outcome.BatteryId == 16),
+                    "Expected Gamma Outcome preserved after AlphaBeta entry merge.");
                 Assert.IsFalse(
                     outcomes.Any(outcome =>
                         outcome.Regulation == LogigramRegulation.Alpha
@@ -2097,10 +2294,15 @@ namespace Logigram1Analysis.Tests
                         && s.Status.IndexOf("node-3:", StringComparison.Ordinal) >= 0),
                     "Leave after node-2 reset must not fire node-3.");
 
-                Assert.AreEqual(
-                    0,
-                    ReadAnalysisOutcomes(outputPds).Count(o => o.Regulation == LogigramRegulation.Gamma),
-                    "Node-2 reset must yield zero Gamma Outcomes.");
+                // Persist skips empty Outcome streams — missing stream means zero Gamma.
+                Dataset analysisDataset = Dataset.Load(outputPds);
+                IStreamMetadata outcomeMeta = OfflineCasperStoreConsole.FindStreamByExactName(
+                    analysisDataset,
+                    LogigramOutcome.StreamName);
+                int gammaCount = outcomeMeta == null
+                    ? 0
+                    : ReadAnalysisOutcomes(outputPds).Count(o => o.Regulation == LogigramRegulation.Gamma);
+                Assert.AreEqual(0, gammaCount, "Node-2 reset must yield zero Gamma Outcomes.");
             }
             finally
             {
@@ -2129,6 +2331,11 @@ namespace Logigram1Analysis.Tests
         /// Seconds after the fixture start at which <c>Module status</c> is written (default 0). A large offset places
         /// node 1 after the Area leaves, so those leaves have no prior node-1 cycle.
         /// </param>
+        /// <param name="validationPressed">When true, Validation topics write <c>true</c> (AlphaBeta entry).</param>
+        /// <param name="createInEntryWindow">
+        /// When true with Validation pressed, writes a second new Module-status id shortly after Validation
+        /// so AlphaBeta stays Idle (create-in-window).
+        /// </param>
         private static Dataset CreatePreTestShapedDataset(
             string folder,
             string pdsPath,
@@ -2139,7 +2346,9 @@ namespace Logigram1Analysis.Tests
             IReadOnlyList<(int BatteryId, DateTime Spawn, DateTime Finish)> batterySegments = null,
             bool emptyBatteryStreams = false,
             bool selectInNode2Window = false,
-            double moduleOffsetSeconds = 0)
+            double moduleOffsetSeconds = 0,
+            bool validationPressed = false,
+            bool createInEntryWindow = false)
         {
             DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
 
@@ -2226,7 +2435,9 @@ namespace Logigram1Analysis.Tests
                 firstUnitTopics: firstUnitTopics,
                 node3Topics: node3Topics,
                 selectInNode2Window: selectInNode2Window,
-                moduleOffsetSeconds: moduleOffsetSeconds);
+                moduleOffsetSeconds: moduleOffsetSeconds,
+                validationPressed: validationPressed,
+                createInEntryWindow: createInEntryWindow);
 
             var dataset = new Dataset(Path.GetFileNameWithoutExtension(pdsPath), pdsPath, autoSave: true);
             Session session = dataset.AddEmptySession("Session");
@@ -2305,7 +2516,9 @@ namespace Logigram1Analysis.Tests
             IEnumerable<string> firstUnitTopics = null,
             IEnumerable<string> node3Topics = null,
             bool selectInNode2Window = false,
-            double moduleOffsetSeconds = 0)
+            double moduleOffsetSeconds = 0,
+            bool validationPressed = false,
+            bool createInEntryWindow = false)
         {
             string storePath = storeRoot ?? Path.Combine(folder, storeName);
             Directory.CreateDirectory(storePath);
@@ -2329,7 +2542,9 @@ namespace Logigram1Analysis.Tests
                         firstUnitTopics,
                         start,
                         selectInNode2Window,
-                        moduleOffsetSeconds);
+                        moduleOffsetSeconds,
+                        validationPressed,
+                        createInEntryWindow);
                 }
 
                 if (node3Topics != null)
@@ -2369,18 +2584,29 @@ namespace Logigram1Analysis.Tests
             IEnumerable<string> topics,
             DateTime time,
             bool selectInNode2Window = false,
-            double moduleOffsetSeconds = 0)
+            double moduleOffsetSeconds = 0,
+            bool validationPressed = false,
+            bool createInEntryWindow = false)
         {
             double selectOffsetSeconds = selectInNode2Window ? 1.0 : 3.0;
+            DateTime validationTime = time.AddSeconds(selectOffsetSeconds + 0.2);
             foreach (string topic in topics)
             {
                 switch (topic)
                 {
                     case "Module status":
-                        Generators.Sequence(
-                                pipeline,
-                                new[] { (new ValueTuple<int, string>(1, "OK"), time.AddSeconds(moduleOffsetSeconds)) })
-                            .Write(topic, store);
+                        var moduleMessages = new List<(ValueTuple<int, string>, DateTime)>
+                        {
+                            (new ValueTuple<int, string>(1, "OK"), time.AddSeconds(moduleOffsetSeconds)),
+                        };
+                        if (createInEntryWindow && validationPressed)
+                        {
+                            // New id inside AlphaBeta CREATION_MS after Validation → stay Idle.
+                            moduleMessages.Add(
+                                (new ValueTuple<int, string>(2, "OK"), validationTime.AddMilliseconds(500)));
+                        }
+
+                        Generators.Sequence(pipeline, moduleMessages).Write(topic, store);
                         break;
 
                     case "Porte1 ouverture":
@@ -2415,14 +2641,14 @@ namespace Logigram1Analysis.Tests
                     case "M1-Validation":
                         Generators.Sequence(
                                 pipeline,
-                                new[] { (false, time.AddSeconds(selectOffsetSeconds + 0.2)) })
+                                new[] { (validationPressed, validationTime) })
                             .Write(topic, store);
                         break;
 
                     case "M2-Validation":
                         Generators.Sequence(
                                 pipeline,
-                                new[] { (false, time.AddSeconds(selectOffsetSeconds + 0.2).AddMilliseconds(10)) })
+                                new[] { (validationPressed, validationTime.AddMilliseconds(10)) })
                             .Write(topic, store);
                         break;
 

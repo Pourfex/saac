@@ -24,7 +24,7 @@ namespace Logigram1Analysis
     /// When config enables Logic units, also reports AD-7 required topics present or all gaps.
     /// After substrate + Logic-topic checks, discovers Battery Spawn→Finish segments (AD-6) or fails explicitly.
     /// When <c>Logigram1.GammaPath</c> is enabled, runs the cycle FSM and persists analysis State/Outcome.
-    /// When <c>Logigram1.AlphaBetaPath</c> is enabled, runs the sibling Idle runner (ADD_ON_TOP; merges onto
+    /// When <c>Logigram1.AlphaBetaPath</c> is enabled, runs the sibling Idle+entry runner (ADD_ON_TOP; merges onto
     /// shared State when Gamma also ran). Legacy <c>Logigram1.FirstUnit</c> / <c>Logigram1.Node3</c>
     /// in EnabledUnits are warned and ignored.
     /// </summary>
@@ -296,6 +296,7 @@ namespace Logigram1Analysis
                     if (alphaBetaPathEnabled)
                     {
                         AlphaBetaPathPipelineRunner.RunAndPersist(
+                            pipeline.Dataset,
                             batterySegments,
                             resolvedOutput,
                             fullPath,

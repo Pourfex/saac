@@ -25,7 +25,7 @@
             <TextBlock Text="{Binding DisplayText, Mode=OneWay}" TextWrapping="Wrap" />
         </Border>
 
-        <!-- Person 1 skeleton (yellow highlights): Idle | Gazed | Not-gazed | 1→2→3→C -->
+        <!-- Person 1 skeleton (yellow highlights): Idle | Entry | Gazed | Not-gazed | 1→2→3→C -->
         <Border Grid.Row="2" Padding="8,4,8,4">
             <StackPanel>
                 <TextBlock Text="{Binding Person1DisplayText, Mode=OneWay}" Margin="0,0,0,4" Foreground="#555555" />
@@ -46,6 +46,25 @@
                             </Style>
                         </Border.Style>
                         <TextBlock Text="Idle" FontSize="12" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+
+                    <Border Width="64" Height="52" CornerRadius="2" BorderThickness="2"
+                            Margin="0,0,4,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#EDEDED" />
+                                <Setter Property="BorderBrush" Value="#555555" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPerson1EntryHighlighted}" Value="True">
+                                        <Setter Property="Background" Value="#FFCC00" />
+                                        <Setter Property="BorderBrush" Value="#8B6914" />
+                                        <Setter Property="BorderThickness" Value="3" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="Entry" FontSize="12" FontWeight="Bold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
 
@@ -171,7 +190,7 @@
             </StackPanel>
         </Border>
 
-        <!-- Person 2 skeleton (orange highlights): Idle | Gazed | Not-gazed | 1→2→3→C -->
+        <!-- Person 2 skeleton (orange highlights): Idle | Entry | Gazed | Not-gazed | 1→2→3→C -->
         <Border Grid.Row="3" Padding="8,4,8,8">
             <StackPanel>
                 <TextBlock Text="{Binding Person2DisplayText, Mode=OneWay}" Margin="0,0,0,4" Foreground="#555555" />
@@ -192,6 +211,25 @@
                             </Style>
                         </Border.Style>
                         <TextBlock Text="Idle" FontSize="12" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+
+                    <Border Width="64" Height="52" CornerRadius="2" BorderThickness="2"
+                            Margin="0,0,4,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#EDEDED" />
+                                <Setter Property="BorderBrush" Value="#555555" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPerson2EntryHighlighted}" Value="True">
+                                        <Setter Property="Background" Value="#E87A2E" />
+                                        <Setter Property="BorderBrush" Value="#8B4513" />
+                                        <Setter Property="BorderThickness" Value="3" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="Entry" FontSize="12" FontWeight="Bold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
 

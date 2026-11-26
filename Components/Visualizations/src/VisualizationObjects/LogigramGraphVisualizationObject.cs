@@ -20,14 +20,14 @@ namespace SAAC.Visualizations
 
     /// <summary>
     /// Canvas Logigram graph at the playhead for one Battery under view: Gamma 1→2→3→C plus
-    /// AlphaBeta Idle / Gazed / Not-gazed on the same panel (EXTEND_GRAPH).
+    /// AlphaBeta Idle / Entry / Gazed / Not-gazed on the same panel (EXTEND_GRAPH).
     /// ONE_PANEL_TWO_SKELETONS: stacked person-1 (yellow) and person-2 (orange) skeletons.
     /// Primary bind is <see cref="LogigramState"/>; <see cref="LogigramOutcome"/> is a paired cursor value
     /// (auto-subscribed from the same partition when present) that lights terminal C for Gamma only
     /// when Outcome.BatteryId matches <see cref="BatteryId"/> and Outcome.PersonId matches the row.
     /// CURSOR_ONLY / PARSE_STATUS — never invents regulation or accumulates prior nodes.
-    /// AB_LABEL prefixes <c>ab-idle:</c> / <c>ab-gazed:</c> / <c>ab-not-gazed:</c> do not collide with Gamma
-    /// <c>node-N:</c>.
+    /// AB_LABEL prefixes <c>ab-idle:</c> / <c>ab-entry:</c> / <c>ab-gazed:</c> / <c>ab-not-gazed:</c> do not collide with Gamma
+    /// <c>node-N:</c>. Idle unlights when entry State is current at the playhead.
     /// </summary>
     [VisualizationObject("Logigram Graph")]
     [VisualizationPanelType(VisualizationPanelType.Canvas)]
@@ -54,6 +54,9 @@ namespace SAAC.Visualizations
         /// <summary>AlphaBeta Idle skeleton label.</summary>
         public const string AlphaBetaIdleLabel = "Idle";
 
+        /// <summary>AlphaBeta Entry skeleton label.</summary>
+        public const string AlphaBetaEntryLabel = "Entry";
+
         /// <summary>AlphaBeta Gazed skeleton label.</summary>
         public const string AlphaBetaGazedLabel = "Gazed";
 
@@ -62,6 +65,9 @@ namespace SAAC.Visualizations
 
         /// <summary>Status prefix for Idle (AB_LABEL).</summary>
         public const string AlphaBetaIdleStatusPrefix = "ab-idle:";
+
+        /// <summary>Status prefix for Entry (AB_ENTRY).</summary>
+        public const string AlphaBetaEntryStatusPrefix = "ab-entry:";
 
         /// <summary>Status prefix for Gazed (AB_LABEL).</summary>
         public const string AlphaBetaGazedStatusPrefix = "ab-gazed:";
@@ -153,6 +159,12 @@ namespace SAAC.Visualizations
         public bool IsPerson1IdleHighlighted => IsAlphaBetaNodeHighlighted(
             AlphaBetaIdleStatusPrefix, this.heldStatePerson1, this.batteryId, personId: 1);
 
+        /// <summary>Gets a value indicating whether person-1 Entry is highlighted.</summary>
+        [Browsable(false)]
+        [IgnoreDataMember]
+        public bool IsPerson1EntryHighlighted => IsAlphaBetaNodeHighlighted(
+            AlphaBetaEntryStatusPrefix, this.heldStatePerson1, this.batteryId, personId: 1);
+
         /// <summary>Gets a value indicating whether person-1 Gazed is highlighted.</summary>
         [Browsable(false)]
         [IgnoreDataMember]
@@ -193,6 +205,12 @@ namespace SAAC.Visualizations
         [IgnoreDataMember]
         public bool IsPerson2IdleHighlighted => IsAlphaBetaNodeHighlighted(
             AlphaBetaIdleStatusPrefix, this.heldStatePerson2, this.batteryId, personId: 2);
+
+        /// <summary>Gets a value indicating whether person-2 Entry is highlighted.</summary>
+        [Browsable(false)]
+        [IgnoreDataMember]
+        public bool IsPerson2EntryHighlighted => IsAlphaBetaNodeHighlighted(
+            AlphaBetaEntryStatusPrefix, this.heldStatePerson2, this.batteryId, personId: 2);
 
         /// <summary>Gets a value indicating whether person-2 Gazed is highlighted.</summary>
         [Browsable(false)]
@@ -582,6 +600,7 @@ namespace SAAC.Visualizations
             this.RaisePropertyChanged(nameof(this.Person1DisplayText));
             this.RaisePropertyChanged(nameof(this.Person2DisplayText));
             this.RaisePropertyChanged(nameof(this.IsPerson1IdleHighlighted));
+            this.RaisePropertyChanged(nameof(this.IsPerson1EntryHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1GazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1NotGazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1Node1Highlighted));
@@ -589,6 +608,7 @@ namespace SAAC.Visualizations
             this.RaisePropertyChanged(nameof(this.IsPerson1Node3Highlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1TerminalCHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2IdleHighlighted));
+            this.RaisePropertyChanged(nameof(this.IsPerson2EntryHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2GazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2NotGazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2Node1Highlighted));

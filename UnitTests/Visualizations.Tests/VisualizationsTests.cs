@@ -227,12 +227,14 @@ namespace Visualizations.Tests
         }
 
         [TestMethod]
-        public void LogigramGraph_AlphaBetaSkeleton_HasIdleGazedNotGazedLabels()
+        public void LogigramGraph_AlphaBetaSkeleton_HasIdleEntryGazedNotGazedLabels()
         {
             Assert.AreEqual("Idle", LogigramGraphVisualizationObject.AlphaBetaIdleLabel);
+            Assert.AreEqual("Entry", LogigramGraphVisualizationObject.AlphaBetaEntryLabel);
             Assert.AreEqual("Gazed", LogigramGraphVisualizationObject.AlphaBetaGazedLabel);
             Assert.AreEqual("Not-gazed", LogigramGraphVisualizationObject.AlphaBetaNotGazedLabel);
             Assert.AreEqual("ab-idle:", LogigramGraphVisualizationObject.AlphaBetaIdleStatusPrefix);
+            Assert.AreEqual("ab-entry:", LogigramGraphVisualizationObject.AlphaBetaEntryStatusPrefix);
             Assert.AreEqual("ab-gazed:", LogigramGraphVisualizationObject.AlphaBetaGazedStatusPrefix);
             Assert.AreEqual("ab-not-gazed:", LogigramGraphVisualizationObject.AlphaBetaNotGazedStatusPrefix);
 
@@ -245,12 +247,15 @@ namespace Visualizations.Tests
                 "LogigramGraphVisualizationObjectView.xaml");
             string xaml = File.ReadAllText(xamlPath);
             StringAssert.Contains(xaml, "IsPerson1IdleHighlighted");
+            StringAssert.Contains(xaml, "IsPerson1EntryHighlighted");
             StringAssert.Contains(xaml, "IsPerson1GazedHighlighted");
             StringAssert.Contains(xaml, "IsPerson1NotGazedHighlighted");
             StringAssert.Contains(xaml, "IsPerson2IdleHighlighted");
+            StringAssert.Contains(xaml, "IsPerson2EntryHighlighted");
             StringAssert.Contains(xaml, "IsPerson2GazedHighlighted");
             StringAssert.Contains(xaml, "IsPerson2NotGazedHighlighted");
             StringAssert.Contains(xaml, "Text=\"Idle\"");
+            StringAssert.Contains(xaml, "Text=\"Entry\"");
             StringAssert.Contains(xaml, "Text=\"Gazed\"");
             StringAssert.Contains(xaml, "Text=\"Not-gazed\"");
             StringAssert.Contains(xaml, "IsPerson1Node1Highlighted");
@@ -281,6 +286,12 @@ namespace Visualizations.Tests
                     personId: 1));
             Assert.IsFalse(
                 LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaEntryStatusPrefix,
+                    idle,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
                     LogigramGraphVisualizationObject.AlphaBetaGazedStatusPrefix,
                     idle,
                     underView,
@@ -294,6 +305,37 @@ namespace Visualizations.Tests
             Assert.IsFalse(LogigramGraphVisualizationObject.IsPathNodeHighlighted(1, idle, underView, personId: 1));
             Assert.IsFalse(
                 LogigramGraphVisualizationObject.TryParseAlphaBetaPrefix("node-1: hit", "ab-idle:"));
+        }
+
+        [TestMethod]
+        public void LogigramGraph_AbEntry_HighlightsEntry_IdleUnlit()
+        {
+            const int underView = 5;
+            var entry = new LogigramState
+            {
+                Status = "ab-entry: Validation no-create",
+                BatteryId = 5,
+                PersonId = 1,
+            };
+            Assert.IsTrue(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaEntryStatusPrefix,
+                    entry,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaIdleStatusPrefix,
+                    entry,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaGazedStatusPrefix,
+                    entry,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(LogigramGraphVisualizationObject.IsPathNodeHighlighted(1, entry, underView, personId: 1));
         }
 
         [TestMethod]

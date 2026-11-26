@@ -10,15 +10,16 @@ namespace Logigram1Analysis
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Numerics;
     using Microsoft.Psi;
     using Microsoft.Psi.Data;
     using SAAC.Logigram1;
     using SAAC.Logigram1.Logic;
 
     /// <summary>
-    /// Sibling Analysis runner for <c>Logigram1.AlphaBetaPath</c> Idle State persist.
-    /// Does not rewrite <see cref="FirstUnitPipelineRunner"/> / Gamma OT-merge / Outcome writer.
-    /// When Gamma already wrote the analysis store, merges Idle States onto the shared
+    /// Sibling Analysis runner for <c>Logigram1.AlphaBetaPath</c>: Idle prime + OT-ordered ENTRY topics
+    /// → entry States. Does not rewrite <see cref="FirstUnitPipelineRunner"/> / Gamma OT-merge / Outcome writer.
+    /// When Gamma already wrote the analysis store, merges Idle + entry States onto the shared
     /// <see cref="LogigramState.StreamName"/> without dropping Gamma State/Outcome (one persist surface).
     /// </summary>
     public static class AlphaBetaPathPipelineRunner
@@ -27,33 +28,45 @@ namespace Logigram1Analysis
         public const string AnalysisStoreName = FirstUnitPipelineRunner.AnalysisStoreName;
 
         /// <summary>
-        /// Runs AlphaBetaPath Idle emit and persists stamped <c>ab-idle:</c> State.
+        /// Runs AlphaBetaPath Idle + entry FSM and persists stamped <c>ab-idle:</c> / <c>ab-entry:</c> State.
         /// When <paramref name="preserveExistingAnalysisStore"/> is true, rewrites the store with
-        /// existing Gamma State/Outcome plus new Idle States (no clear-clobber of Gamma).
+        /// existing Gamma State/Outcome plus new AlphaBeta States (no clear-clobber of Gamma).
         /// When false, clear-before-write like the Gamma runner (AlphaBeta-only enable).
         /// </summary>
+        /// <param name="dataset">Loaded input Dataset (ENTRY topics already verified present).</param>
         /// <param name="batterySegments">Discovered Spawn→Finish segments for BatteryId stamping.</param>
         /// <param name="resolvedOutputPds">Validated absolute output <c>.pds</c> path.</param>
         /// <param name="inputStorePath">Absolute input Casper <c>.pds</c> (SESSION_ATTR session name).</param>
         /// <param name="preserveExistingAnalysisStore">
-        /// True when Gamma already persisted into the same store root; merge Idle onto shared State.
+        /// True when Gamma already persisted into the same store root; merge AlphaBeta onto shared State.
         /// </param>
+        /// <param name="findStreamByExactName">Stream lookup (defaults to console helper).</param>
         /// <param name="scrubDelaySec">
-        /// Signed seconds for Idle State OTs. When preserving, Gamma State/Outcome are already delayed;
-        /// only new Idle messages are shifted here.
+        /// Signed seconds for new AlphaBeta State OTs. When preserving, Gamma State/Outcome are already delayed;
+        /// only new AlphaBeta messages are shifted here.
         /// </param>
-        /// <exception cref="InvalidOperationException">Persist failure.</exception>
+        /// <exception cref="InvalidOperationException">Missing topic stream or persist failure.</exception>
         public static void RunAndPersist(
+            Dataset dataset,
             IReadOnlyList<BatterySegment> batterySegments,
             string resolvedOutputPds,
             string inputStorePath,
             bool preserveExistingAnalysisStore,
+            Func<Dataset, string, IStreamMetadata> findStreamByExactName = null,
             double scrubDelaySec = 0)
         {
+            if (dataset == null)
+            {
+                throw new ArgumentNullException(nameof(dataset));
+            }
+
             if (string.IsNullOrWhiteSpace(resolvedOutputPds))
             {
                 throw new ArgumentException("Resolved output Dataset path is required.", nameof(resolvedOutputPds));
             }
+
+            Func<Dataset, string, IStreamMetadata> lookup = findStreamByExactName
+                ?? OfflineCasperStoreConsole.FindStreamByExactName;
 
             IReadOnlyList<(int BatteryId, DateTime Start, DateTime End)> scopes =
                 (batterySegments ?? Array.Empty<BatterySegment>())
@@ -79,15 +92,26 @@ namespace Logigram1Analysis
                 }
             }
 
-            var idleStates = new List<(LogigramState State, DateTime OriginatingTime)>();
-            DateTime idlePrimeTime = ResolveIdlePrimeTime(scopes);
+            IReadOnlyList<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)> orderedEvents =
+                AlphaBetaPathTopicOrdering.Order(
+                    LoadEntryTopicEvents(dataset, lookup, Logigram1UnitTopicRegistry.AlphaBetaPathRequiredTopics));
 
-            using (Pipeline pipeline = Pipeline.Create(nameof(AlphaBetaPathPipelineRunner) + "-Idle"))
+            DateTime idlePrimeTime = ResolveIdlePrimeTime(scopes);
+            DateTime flushTime = ResolveFlushTime(orderedEvents, idlePrimeTime);
+            var eventsWithFlush = new List<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)>(orderedEvents.Count + 1);
+            eventsWithFlush.AddRange(orderedEvents);
+            eventsWithFlush.Add((
+                new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.CreationWindowFlushTopic, true),
+                flushTime));
+
+            var capturedStates = new List<(LogigramState State, DateTime OriginatingTime)>();
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(AlphaBetaPathPipelineRunner) + "-Run"))
             {
                 var alphaBeta = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
                 alphaBeta.StateOut.Do((state, envelope) =>
                 {
-                    idleStates.Add((
+                    capturedStates.Add((
                         new LogigramState
                         {
                             Status = state.Status,
@@ -103,6 +127,9 @@ namespace Logigram1Analysis
                 Generators.Sequence(pipeline, new[] { (true, idlePrimeTime) })
                     .PipeTo(alphaBeta.AddIdlePrimeInput());
 
+                Generators.Sequence(pipeline, eventsWithFlush)
+                    .PipeTo(alphaBeta.AddOrderedTopicInput());
+
                 RunFullSpeed(pipeline);
 
                 if (alphaBeta.IdleEmitCount == 0)
@@ -112,11 +139,11 @@ namespace Logigram1Analysis
                 }
             }
 
-            // Existing Gamma messages are already scrub-shifted when preserve=true; shift only new Idle.
-            var shiftedIdle = ScrubTimeShift.ApplyAndOrder(idleStates, scrubDelaySec);
+            // Existing Gamma messages are already scrub-shifted when preserve=true; shift only new AlphaBeta.
+            var shiftedAlphaBeta = ScrubTimeShift.ApplyAndOrder(capturedStates, scrubDelaySec);
             var mergedStates = new List<(LogigramState State, DateTime OriginatingTime)>();
             mergedStates.AddRange(existingStates);
-            mergedStates.AddRange(shiftedIdle);
+            mergedStates.AddRange(shiftedAlphaBeta);
             mergedStates = ScrubTimeShift.ApplyAndOrder(mergedStates, scrubDelaySec: 0);
 
             var shiftedOutcomes = ScrubTimeShift.ApplyAndOrder(existingOutcomes, scrubDelaySec: 0);
@@ -195,6 +222,130 @@ namespace Logigram1Analysis
             return earliest != DateTime.MinValue
                 ? earliest
                 : new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        }
+
+        private static DateTime ResolveFlushTime(
+            IReadOnlyList<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)> orderedEvents,
+            DateTime idlePrimeTime)
+        {
+            DateTime last = idlePrimeTime;
+            if (orderedEvents != null)
+            {
+                foreach ((AlphaBetaPathTopicEvent _, DateTime time) in orderedEvents)
+                {
+                    if (time > last)
+                    {
+                        last = time;
+                    }
+                }
+            }
+
+            // One tick after the last topic so flush runs after all OT-ordered inputs.
+            return last.AddTicks(1);
+        }
+
+        private static List<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)> LoadEntryTopicEvents(
+            Dataset dataset,
+            Func<Dataset, string, IStreamMetadata> lookup,
+            IReadOnlyList<string> requiredTopics)
+        {
+            var arrivals = new List<(AlphaBetaPathTopicEvent Event, DateTime OriginatingTime)>();
+            var gate = new object();
+            Action<AlphaBetaPathTopicEvent, DateTime> sink = (topicEvent, time) =>
+            {
+                lock (gate)
+                {
+                    arrivals.Add((topicEvent, time));
+                }
+            };
+
+            using (Pipeline loader = Pipeline.Create(nameof(AlphaBetaPathPipelineRunner) + "-Load"))
+            {
+                var importers = new Dictionary<string, PsiImporter>(StringComparer.Ordinal);
+                var attachedTopics = new HashSet<string>(StringComparer.Ordinal);
+
+                foreach (string topic in requiredTopics)
+                {
+                    if (!attachedTopics.Add(topic))
+                    {
+                        continue;
+                    }
+
+                    IStreamMetadata metadata = lookup(dataset, topic);
+                    if (metadata == null)
+                    {
+                        throw new InvalidOperationException(
+                            $"Required Logic topic stream missing at run time: {topic}.");
+                    }
+
+                    PsiImporter importer = GetOrOpenImporter(loader, importers, metadata);
+                    AttachEntryTopic(importer, topic, metadata.Name, sink);
+                }
+
+                RunFullSpeed(loader);
+            }
+
+            return arrivals;
+        }
+
+        private static PsiImporter GetOrOpenImporter(
+            Pipeline pipeline,
+            Dictionary<string, PsiImporter> importers,
+            IStreamMetadata metadata)
+        {
+            string key = metadata.StorePath + "\0" + metadata.StoreName;
+            if (!importers.TryGetValue(key, out PsiImporter importer))
+            {
+                importer = PsiStore.Open(pipeline, metadata.StoreName, metadata.StorePath);
+                importers[key] = importer;
+            }
+
+            return importer;
+        }
+
+        private static void AttachEntryTopic(
+            PsiImporter importer,
+            string topicName,
+            string streamName,
+            Action<AlphaBetaPathTopicEvent, DateTime> sink)
+        {
+            switch (topicName)
+            {
+                case "Module status":
+                    Collect<ValueTuple<int, string>>(importer, topicName, streamName, sink);
+                    break;
+
+                case "Porte1 ouverture":
+                case "Porte2 ouverture":
+                    Collect<ValueTuple<bool, Vector3>>(importer, topicName, streamName, sink);
+                    break;
+
+                case "M1-SelectModule":
+                case "M2-SelectModule":
+                    Collect<string>(importer, topicName, streamName, sink);
+                    break;
+
+                case "M1-Validation":
+                case "M2-Validation":
+                    Collect<bool>(importer, topicName, streamName, sink);
+                    break;
+
+                default:
+                    throw new InvalidOperationException(
+                        $"No catalogue type mapping for AlphaBeta ENTRY topic \"{topicName}\".");
+            }
+        }
+
+        private static void Collect<T>(
+            PsiImporter importer,
+            string topicName,
+            string streamName,
+            Action<AlphaBetaPathTopicEvent, DateTime> sink)
+        {
+            importer.OpenStream<T>(streamName)
+                .Do((payload, envelope) => sink(
+                    new AlphaBetaPathTopicEvent(topicName, payload),
+                    envelope.OriginatingTime));
         }
 
         private static void LoadExistingAnalysisMessages(
