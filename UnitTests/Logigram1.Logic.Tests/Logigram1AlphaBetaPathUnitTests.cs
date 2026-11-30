@@ -15,7 +15,7 @@ namespace Logigram1.Logic.Tests
     using SAAC.Logigram1.Logic;
 
     /// <summary>
-    /// I/O matrix for <see cref="Logigram1AlphaBetaPathUnit"/> Idle, entry, gaze, Gazed door exits (stories 4.3–4.5).
+    /// I/O matrix for <see cref="Logigram1AlphaBetaPathUnit"/> Idle, entry, gaze, post-gaze door exits (stories 4.3–4.6).
     /// </summary>
     [TestClass]
     [DoNotParallelize]
@@ -169,7 +169,7 @@ namespace Logigram1.Logic.Tests
                         {
                             (new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.IdlePrimeTopic, 40), start),
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastGaze),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastGaze),
                             (new AlphaBetaPathTopicEvent(Logigram1AlphaBetaPathUnit.IdlePrimeTopic, 41), battery1Start),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
@@ -290,7 +290,8 @@ namespace Logigram1.Logic.Tests
                         {
                             (new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), selectTime),
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastGazeWindow),
+                            // Non-door pacemaker: Porte closed would Idle-exit Not-gazed and clear baseline.
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastGazeWindow),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
@@ -385,7 +386,7 @@ namespace Logigram1.Logic.Tests
                         {
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
                             (new AlphaBetaPathTopicEvent("Module status", new ValueTuple<int, string>(99, "OK")), moduleAfterWindow),
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastGazeWindow),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastGazeWindow),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
@@ -783,7 +784,7 @@ namespace Logigram1.Logic.Tests
                             (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
                             (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastWindow),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
@@ -792,6 +793,8 @@ namespace Logigram1.Logic.Tests
                 Assert.AreEqual(1, unit.EntryEmitCount);
                 Assert.AreEqual(0, unit.GazedEmitCount);
                 Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual(0, unit.PressSameEmitCount);
             }
 
             Assert.IsTrue(states.Exists(s =>
@@ -828,7 +831,7 @@ namespace Logigram1.Logic.Tests
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
                             (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), entryTime.AddMilliseconds(100)),
                             (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), entryTime.AddMilliseconds(100 + Logigram1AlphaBetaPathUnit.GazeDwellMs)),
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastWindow),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
@@ -837,6 +840,8 @@ namespace Logigram1.Logic.Tests
                 Assert.AreEqual(1, unit.EntryEmitCount);
                 Assert.AreEqual(0, unit.GazedEmitCount);
                 Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual(0, unit.PressSameEmitCount);
             }
 
             Assert.IsTrue(states.Exists(s =>
@@ -1372,15 +1377,15 @@ namespace Logigram1.Logic.Tests
                             (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), gazeB),
                             (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), doorClosed),
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), reValidation),
-                            // Pacemaker past second gaze window so entry resolves offline.
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastSecondGaze),
+                            // Second cycle has no dwell → Not-gazed; closed door cache still routes Idle (LATEST_AT_NODE).
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastSecondGaze),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
                 pipeline.Run(ReplayDescriptor.ReplayAll);
 
                 Assert.AreEqual(2, unit.EntryEmitCount, "Cycle Idle must allow a later Validation to re-enter.");
-                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.AreEqual(2, unit.IdleEmitCount, "Second Not-gazed inherits closed door cache → Idle.");
             }
 
             Assert.AreEqual(
@@ -1444,7 +1449,7 @@ namespace Logigram1.Logic.Tests
         }
 
         [TestMethod]
-        public void NotGazed_DoorChange_NoPressSameOrIdleExit()
+        public void NotGazed_SameSideDoorClosed_EmitsAbIdle_ClearsCycle()
         {
             var states = new List<LogigramState>();
             DateTime start = UniqueStart();
@@ -1452,12 +1457,271 @@ namespace Logigram1.Logic.Tests
             {
                 (54, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
             };
-            DateTime validationTime = start.AddSeconds(1);
+            DateTime selectTime = start.AddSeconds(1);
+            DateTime validationTime = start.AddSeconds(1).AddMilliseconds(500);
             DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+            DateTime doorClosed = pastWindow.AddMilliseconds(50);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_SameSideDoorClosed_EmitsAbIdle_ClearsCycle)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), selectTime),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), doorClosed),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(0, unit.GazedEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.AreEqual(0, unit.PressSameEmitCount);
+                Assert.IsNull(unit.TryGetBaselineSelectModule(54, personId: 1), "Idle clears cycle baseline.");
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 1
+                && s.BatteryId == 54
+                && s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 1
+                && s.BatteryId == 54
+                && s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)));
+            Assert.IsFalse(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-same:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void NotGazed_SameSideDoorOpen_EmitsAbPressSame_KeepsCycle()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (59, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime selectTime = start.AddSeconds(1);
+            DateTime validationTime = start.AddSeconds(1).AddMilliseconds(500);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            // Non-door pacemaker past gaze window so Not-gazed latches without consuming a Porte sample.
             DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
             DateTime doorOpen = pastWindow.AddMilliseconds(50);
 
-            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_DoorChange_NoPressSameOrIdleExit)))
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_SameSideDoorOpen_EmitsAbPressSame_KeepsCycle)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), selectTime),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpen),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(0, unit.GazedEmitCount);
+                Assert.AreEqual(1, unit.PressSameEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("6V", unit.TryGetBaselineSelectModule(59, personId: 1), "Press-same keeps cycle baseline.");
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 1
+                && s.BatteryId == 59
+                && s.Status != null
+                && s.Status.StartsWith("ab-press-same:", StringComparison.Ordinal)));
+            Assert.IsFalse(states.Exists(s =>
+                s.PersonId == 1
+                && s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void NotGazed_DoorCacheKnownClosedAtEmit_RoutesIdleAtNotGazedOt()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (60, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime boundsTime = start.AddMilliseconds(50);
+            DateTime doorClosed = start.AddMilliseconds(100);
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_DoorCacheKnownClosedAtEmit_RoutesIdleAtNotGazedOt)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), boundsTime),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), doorClosed),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.AreEqual(0, unit.PressSameEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void NotGazed_DoorCacheKnownOpenAtEmit_RoutesPressSameAtNotGazedOt()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (64, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime boundsTime = start.AddMilliseconds(50);
+            DateTime doorOpen = start.AddMilliseconds(100);
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_DoorCacheKnownOpenAtEmit_RoutesPressSameAtNotGazedOt)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), boundsTime),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpen),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(1, unit.PressSameEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-same:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void NotGazed_DoorCacheOverwrite_LatestWinsAtEmit()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (65, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime boundsTime = start.AddMilliseconds(50);
+            DateTime doorOpen = start.AddMilliseconds(100);
+            DateTime doorClosed = start.AddMilliseconds(150);
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_DoorCacheOverwrite_LatestWinsAtEmit)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), boundsTime),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpen),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), doorClosed),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount, "Latest Porte closed must win over earlier open at Not-gazed emit.");
+                Assert.AreEqual(0, unit.PressSameEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)));
+            Assert.IsFalse(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-same:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void NotGazed_WrongSideDoor_NoExit()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (61, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+            DateTime porte2 = pastWindow.AddMilliseconds(50);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_WrongSideDoor_NoExit)))
             {
                 var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
                 unit.StateOut.Do(state => states.Add(CloneState(state)));
@@ -1470,27 +1734,174 @@ namespace Logigram1.Logic.Tests
                             (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
                             (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
                             (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
-                            // Pacemaker past gaze window → Not-gazed; then open door must not exit this story.
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastWindow),
-                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpen),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                            (new AlphaBetaPathTopicEvent("Porte2 ouverture", new ValueTuple<bool, Vector3>(false, default)), porte2),
                         })
                     .PipeTo(unit.AddOrderedTopicInput());
 
                 pipeline.Run(ReplayDescriptor.ReplayAll);
 
                 Assert.AreEqual(1, unit.NotGazedEmitCount);
-                Assert.AreEqual(0, unit.GazedEmitCount);
                 Assert.AreEqual(0, unit.IdleEmitCount);
                 Assert.AreEqual(0, unit.PressSameEmitCount);
             }
 
             Assert.IsTrue(states.Exists(s =>
-                s.Status != null
+                s.PersonId == 1
+                && s.Status != null
                 && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
             Assert.IsFalse(states.Exists(s =>
                 s.Status != null
                 && (s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)
                     || s.Status.StartsWith("ab-press-same:", StringComparison.Ordinal))));
+        }
+
+        [TestMethod]
+        public void NotGazed_Person2_SameSideDoorClosed_EmitsAbIdle()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (66, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+            DateTime doorClosed = pastWindow.AddMilliseconds(50);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_Person2_SameSideDoorClosed_EmitsAbIdle)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur2", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M2-Validation", true), validationTime),
+                            (GazeHead("2-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (GazeHead("2-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                            (new AlphaBetaPathTopicEvent("Porte2 ouverture", new ValueTuple<bool, Vector3>(false, default)), doorClosed),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.AreEqual(0, unit.PressSameEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 2
+                && s.BatteryId == 66
+                && s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)));
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 2
+                && s.BatteryId == 66
+                && s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void NotGazed_Person2_SameSideDoorOpen_EmitsAbPressSame()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (62, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 10000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+            DateTime doorOpen = pastWindow.AddMilliseconds(50);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_Person2_SameSideDoorOpen_EmitsAbPressSame)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur2", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M2-Validation", true), validationTime),
+                            (GazeHead("2-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (GazeHead("2-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastWindow),
+                            (new AlphaBetaPathTopicEvent("Porte2 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpen),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(1, unit.PressSameEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.PersonId == 2
+                && s.BatteryId == 62
+                && s.Status != null
+                && s.Status.StartsWith("ab-press-same:", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        public void NotGazed_DoorClosedIdle_AllowsLaterValidationReEntry()
+        {
+            var states = new List<LogigramState>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)>
+            {
+                (63, start, start.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 20000)),
+            };
+            DateTime validationTime = start.AddSeconds(1);
+            DateTime entryTime = validationTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs);
+            DateTime pastWindow = entryTime.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+            DateTime reValidation = pastWindow.AddMilliseconds(500);
+            DateTime pastSecondGaze = reValidation
+                .AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs)
+                .AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.NotGazed_DoorClosedIdle_AllowsLaterValidationReEntry)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                unit.StateOut.Do(state => states.Add(CloneState(state)));
+                unit.EvidenceOut.Do(_ => { });
+
+                Generators.Sequence(
+                        pipeline,
+                        new List<(AlphaBetaPathTopicEvent, DateTime)>
+                        {
+                            (ObjectBound("Generateur1", new Vector3(0, 0, 2), new Vector3(1, 1, 1)), start.AddMilliseconds(100)),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), validationTime),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), entryTime.AddMilliseconds(50)),
+                            (new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), pastWindow),
+                            (new AlphaBetaPathTopicEvent("M1-Validation", true), reValidation),
+                            (GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: false), pastSecondGaze),
+                        })
+                    .PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(2, unit.EntryEmitCount, "Cycle Idle must allow a later Validation to re-enter.");
+                Assert.AreEqual(2, unit.IdleEmitCount, "Second Not-gazed inherits closed door cache → Idle.");
+            }
+
+            Assert.AreEqual(
+                2,
+                states.FindAll(s =>
+                    s.PersonId == 1
+                    && s.BatteryId == 63
+                    && s.Status != null
+                    && s.Status.StartsWith("ab-entry:", StringComparison.Ordinal)).Count);
         }
 
         [TestMethod]
