@@ -138,12 +138,12 @@ namespace Logigram1Analysis
                 });
 
                 // REPLAY = FullSpeed over GammaPath + Battery-scoped derivation.
-                RunFullSpeed(pipeline);
+                AnalysisPipelinePersistHelpers.RunFullSpeed(pipeline, "Logic");
             }
 
             // Pass 3: persist with optional scrub delay (video sync); relative OT order preserved.
             PersistCapturedMessages(storeRoot, capturedStates, capturedOutcomes, scrubDelaySec);
-            SaveAnalysisDataset(resolvedOutputPds, storeRoot, inputStorePath);
+            AnalysisPipelinePersistHelpers.SaveAnalysisDataset(resolvedOutputPds, storeRoot, inputStorePath);
         }
 
         /// <summary>
@@ -173,7 +173,7 @@ namespace Logigram1Analysis
                         .Write(LogigramOutcome.StreamName, exporter);
                 }
 
-                RunFullSpeed(pipeline);
+                AnalysisPipelinePersistHelpers.RunFullSpeed(pipeline, "Logic");
             }
         }
 
@@ -312,37 +312,10 @@ namespace Logigram1Analysis
                     AttachTopic(importer, topic, metadata.Name, sink);
                 }
 
-                RunFullSpeed(loader);
+                AnalysisPipelinePersistHelpers.RunFullSpeed(loader, "Logic");
             }
 
             return arrivals;
-        }
-
-        private static void RunFullSpeed(Pipeline pipeline)
-        {
-            Exception pipelineError = null;
-            pipeline.PipelineExceptionNotHandled += (_, args) =>
-            {
-                pipelineError = args.Exception;
-            };
-            try
-            {
-                pipeline.Run(ReplayDescriptor.ReplayAll);
-            }
-            catch (AggregateException aggregate) when (pipelineError != null || aggregate.InnerExceptions.Count > 0)
-            {
-                Exception root = pipelineError ?? aggregate.Flatten().InnerException ?? aggregate;
-                throw new InvalidOperationException(
-                    $"Logic FullSpeed pipeline failed: {root.GetType().Name}: {root.Message}",
-                    root);
-            }
-
-            if (pipelineError != null)
-            {
-                throw new InvalidOperationException(
-                    $"Logic FullSpeed pipeline failed: {pipelineError.GetType().Name}: {pipelineError.Message}",
-                    pipelineError);
-            }
         }
 
         private static void AttachTopic(
@@ -411,58 +384,6 @@ namespace Logigram1Analysis
                 .Do((payload, envelope) => sink(
                     new GammaPathTopicEvent(topicName, copy != null ? copy(payload) : payload),
                     envelope.OriginatingTime));
-        }
-
-        private static void SaveAnalysisDataset(
-            string resolvedOutputPds,
-            string storeRoot,
-            string inputStorePath)
-        {
-            string directory = Path.GetDirectoryName(resolvedOutputPds);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            // Stage then replace so a failed AddPartition/Save leaves the previous .pds intact.
-            string stagingPds = resolvedOutputPds + ".staging-" + Guid.NewGuid().ToString("N");
-            try
-            {
-                var dataset = new Dataset(
-                    Path.GetFileNameWithoutExtension(resolvedOutputPds),
-                    stagingPds,
-                    autoSave: true);
-
-                // SESSION_ATTR A: encode input store path/id (not hard-coded "Session").
-                Session session = dataset.AddEmptySession(FormatAnalysisSessionName(inputStorePath));
-                session.AddPartitionFromPsiStoreAsync(AnalysisStoreName, storeRoot).GetAwaiter().GetResult();
-                dataset.Save();
-
-                if (File.Exists(resolvedOutputPds))
-                {
-                    File.Delete(resolvedOutputPds);
-                }
-
-                File.Move(stagingPds, resolvedOutputPds);
-            }
-            catch
-            {
-                if (File.Exists(stagingPds))
-                {
-                    try
-                    {
-                        File.Delete(stagingPds);
-                    }
-                    catch (IOException)
-                    {
-                    }
-                    catch (UnauthorizedAccessException)
-                    {
-                    }
-                }
-
-                throw;
-            }
         }
     }
 }

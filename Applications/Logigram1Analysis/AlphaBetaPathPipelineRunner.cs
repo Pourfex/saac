@@ -151,7 +151,7 @@ namespace Logigram1Analysis
                 Generators.Sequence(pipeline, eventsWithFlush)
                     .PipeTo(alphaBeta.AddOrderedTopicInput());
 
-                RunFullSpeed(pipeline);
+                AnalysisPipelinePersistHelpers.RunFullSpeed(pipeline, "AlphaBetaPath");
 
                 if (alphaBeta.IdleEmitCount == 0)
                 {
@@ -194,7 +194,7 @@ namespace Logigram1Analysis
                             .Write(LogigramOutcome.StreamName, exporter);
                     }
 
-                    RunFullSpeed(pipeline);
+                    AnalysisPipelinePersistHelpers.RunFullSpeed(pipeline, "AlphaBetaPath");
                 }
 
                 // Persist succeeded — replace live storeRoot only now.
@@ -224,7 +224,7 @@ namespace Logigram1Analysis
                 throw;
             }
 
-            SaveAnalysisDataset(resolvedOutputPds, storeRoot, inputStorePath);
+            AnalysisPipelinePersistHelpers.SaveAnalysisDataset(resolvedOutputPds, storeRoot, inputStorePath);
         }
 
         private static DateTime ResolveIdlePrimeTime(
@@ -330,7 +330,7 @@ namespace Logigram1Analysis
                     AttachEntryTopic(importer, topic, metadata.Name, sink);
                 }
 
-                RunFullSpeed(loader);
+                AnalysisPipelinePersistHelpers.RunFullSpeed(loader, "AlphaBetaPath");
             }
 
             return arrivals;
@@ -453,85 +453,7 @@ namespace Logigram1Analysis
                             envelope.OriginatingTime)));
                 }
 
-                RunFullSpeed(loader);
-            }
-        }
-
-        private static void RunFullSpeed(Pipeline pipeline)
-        {
-            Exception pipelineError = null;
-            pipeline.PipelineExceptionNotHandled += (_, args) =>
-            {
-                pipelineError = args.Exception;
-            };
-            try
-            {
-                pipeline.Run(ReplayDescriptor.ReplayAll);
-            }
-            catch (AggregateException aggregate) when (pipelineError != null || aggregate.InnerExceptions.Count > 0)
-            {
-                Exception root = pipelineError ?? aggregate.Flatten().InnerException ?? aggregate;
-                throw new InvalidOperationException(
-                    $"AlphaBetaPath FullSpeed pipeline failed: {root.GetType().Name}: {root.Message}",
-                    root);
-            }
-
-            if (pipelineError != null)
-            {
-                throw new InvalidOperationException(
-                    $"AlphaBetaPath FullSpeed pipeline failed: {pipelineError.GetType().Name}: {pipelineError.Message}",
-                    pipelineError);
-            }
-        }
-
-        private static void SaveAnalysisDataset(
-            string resolvedOutputPds,
-            string storeRoot,
-            string inputStorePath)
-        {
-            string directory = Path.GetDirectoryName(resolvedOutputPds);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            string stagingPds = resolvedOutputPds + ".staging-" + Guid.NewGuid().ToString("N");
-            try
-            {
-                var dataset = new Dataset(
-                    Path.GetFileNameWithoutExtension(resolvedOutputPds),
-                    stagingPds,
-                    autoSave: true);
-
-                Session session = dataset.AddEmptySession(
-                    FirstUnitPipelineRunner.FormatAnalysisSessionName(inputStorePath));
-                session.AddPartitionFromPsiStoreAsync(AnalysisStoreName, storeRoot).GetAwaiter().GetResult();
-                dataset.Save();
-
-                if (File.Exists(resolvedOutputPds))
-                {
-                    File.Delete(resolvedOutputPds);
-                }
-
-                File.Move(stagingPds, resolvedOutputPds);
-            }
-            catch
-            {
-                if (File.Exists(stagingPds))
-                {
-                    try
-                    {
-                        File.Delete(stagingPds);
-                    }
-                    catch (IOException)
-                    {
-                    }
-                    catch (UnauthorizedAccessException)
-                    {
-                    }
-                }
-
-                throw;
+                AnalysisPipelinePersistHelpers.RunFullSpeed(loader, "AlphaBetaPath");
             }
         }
     }
