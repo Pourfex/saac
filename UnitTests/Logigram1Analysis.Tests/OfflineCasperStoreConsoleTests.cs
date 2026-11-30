@@ -1685,6 +1685,62 @@ namespace Logigram1Analysis.Tests
             }
         }
 
+        /// <summary>AlphaBetaPath: Press-different DiffSelect≠baseline persists one stamped Beta Outcome.</summary>
+        [TestMethod]
+        public void Run_WithAlphaBetaPath_PressDifferentDiffSelect_PersistsBeta()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-ab-beta-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "AbBeta.pds");
+            string configPath = Path.Combine(folder, "logigram1.json");
+            DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.AlphaBetaPathRequiredTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (25, start, start.AddSeconds(60)),
+                    },
+                    validationPressed: true,
+                    createInEntryWindow: false,
+                    pressDifferentPersistsBeta: true);
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pds)
+                    + ", \"EnabledUnits\": [ \"Logigram1.AlphaBetaPath\" ] }");
+
+                var stdout = new StringWriter();
+                var stderr = new StringWriter();
+                int exit = OfflineCasperStoreConsole.Run(new[] { "--config", configPath }, stdout, stderr);
+
+                Assert.AreEqual(0, exit, stderr.ToString());
+                string outputPds = Path.Combine(folder, "AbBeta.Logigram1Analysis.pds");
+                Assert.IsTrue(File.Exists(outputPds), stdout.ToString());
+
+                var betas = ReadAnalysisOutcomes(outputPds)
+                    .Where(outcome => outcome.Regulation == LogigramRegulation.Beta)
+                    .ToList();
+                Assert.AreEqual(1, betas.Count, "Expected exactly one Beta Outcome.");
+                Assert.AreEqual(25, betas[0].BatteryId);
+                Assert.AreEqual(1, betas[0].PersonId);
+
+                var alphas = ReadAnalysisOutcomes(outputPds)
+                    .Where(outcome => outcome.Regulation == LogigramRegulation.Alpha)
+                    .ToList();
+                Assert.AreEqual(0, alphas.Count, "PersistsBeta fixture must not emit Alpha.");
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
         /// <summary>AlphaBetaPath: Validation true + new Module in EntryNoCreateMs → stay Idle, no ab-entry.</summary>
         [TestMethod]
         public void Run_WithAlphaBetaPath_CreateInWindow_StaysIdle()
@@ -2421,6 +2477,10 @@ namespace Logigram1Analysis.Tests
         /// When true with Validation pressed, opens Porte1 and writes three later M1 Validations so
         /// Press-same Validation×3 can persist Alpha. Other fixtures leave this false.
         /// </param>
+        /// <param name="pressDifferentPersistsBeta">
+        /// When true with Validation pressed, opens Porte1 and writes two later DiffSelects so
+        /// Press-different can persist Beta. Mutually exclusive with <paramref name="pressSameValidationAlpha"/>.
+        /// </param>
         private static Dataset CreatePreTestShapedDataset(
             string folder,
             string pdsPath,
@@ -2434,7 +2494,8 @@ namespace Logigram1Analysis.Tests
             double moduleOffsetSeconds = 0,
             bool validationPressed = false,
             bool createInEntryWindow = false,
-            bool pressSameValidationAlpha = false)
+            bool pressSameValidationAlpha = false,
+            bool pressDifferentPersistsBeta = false)
         {
             DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
 
@@ -2526,7 +2587,8 @@ namespace Logigram1Analysis.Tests
                 moduleOffsetSeconds: moduleOffsetSeconds,
                 validationPressed: validationPressed,
                 createInEntryWindow: createInEntryWindow,
-                pressSameValidationAlpha: pressSameValidationAlpha);
+                pressSameValidationAlpha: pressSameValidationAlpha,
+                pressDifferentPersistsBeta: pressDifferentPersistsBeta);
 
             var dataset = new Dataset(Path.GetFileNameWithoutExtension(pdsPath), pdsPath, autoSave: true);
             Session session = dataset.AddEmptySession("Session");
@@ -2608,7 +2670,8 @@ namespace Logigram1Analysis.Tests
             double moduleOffsetSeconds = 0,
             bool validationPressed = false,
             bool createInEntryWindow = false,
-            bool pressSameValidationAlpha = false)
+            bool pressSameValidationAlpha = false,
+            bool pressDifferentPersistsBeta = false)
         {
             string storePath = storeRoot ?? Path.Combine(folder, storeName);
             Directory.CreateDirectory(storePath);
@@ -2635,7 +2698,8 @@ namespace Logigram1Analysis.Tests
                         moduleOffsetSeconds,
                         validationPressed,
                         createInEntryWindow,
-                        pressSameValidationAlpha);
+                        pressSameValidationAlpha,
+                        pressDifferentPersistsBeta);
                 }
 
                 if (node3Topics != null)
@@ -2678,10 +2742,14 @@ namespace Logigram1Analysis.Tests
             double moduleOffsetSeconds = 0,
             bool validationPressed = false,
             bool createInEntryWindow = false,
-            bool pressSameValidationAlpha = false)
+            bool pressSameValidationAlpha = false,
+            bool pressDifferentPersistsBeta = false)
         {
             double selectOffsetSeconds = selectInNode2Window ? 1.0 : 3.0;
             DateTime validationTime = time.AddSeconds(selectOffsetSeconds + 0.2);
+            // After entry wait (2000) + gaze window (3000): Not-gazed + open door → Press-same,
+            // then later events (Validation×3 Alpha or DiffSelect→PD/Beta) can fire from afterGaze.
+            DateTime afterGaze = validationTime.AddMilliseconds(2000 + 3000 + 100);
             foreach (string topic in topics)
             {
                 switch (topic)
@@ -2702,8 +2770,8 @@ namespace Logigram1Analysis.Tests
                         break;
 
                     case "Porte1 ouverture":
-                        // Open only for the Press-same ×3 fixture; other fixtures keep the door closed.
-                        bool porte1Open = pressSameValidationAlpha;
+                        // Open for Press-same Alpha / Press-different Beta fixtures; others keep closed.
+                        bool porte1Open = pressSameValidationAlpha || pressDifferentPersistsBeta;
                         Generators.Sequence(
                                 pipeline,
                                 new[] { (new ValueTuple<bool, Vector3>(porte1Open, Vector3.Zero), time.AddSeconds(0.5)) })
@@ -2718,10 +2786,18 @@ namespace Logigram1Analysis.Tests
                         break;
 
                     case "M1-SelectModule":
-                        Generators.Sequence(
-                                pipeline,
-                                new[] { ("6V", time.AddSeconds(selectOffsetSeconds)) })
-                            .Write(topic, store);
+                        var m1Selects = new List<(string, DateTime)>
+                        {
+                            ("6V", time.AddSeconds(selectOffsetSeconds)),
+                        };
+                        if (pressDifferentPersistsBeta && validationPressed)
+                        {
+                            // First DiffSelect enters Press-different; second DiffSelect emits Beta.
+                            m1Selects.Add(("12V", afterGaze));
+                            m1Selects.Add(("24V", afterGaze.AddMilliseconds(400)));
+                        }
+
+                        Generators.Sequence(pipeline, m1Selects).Write(topic, store);
                         break;
 
                     case "M2-SelectModule":
@@ -2739,9 +2815,6 @@ namespace Logigram1Analysis.Tests
                         };
                         if (pressSameValidationAlpha && validationPressed)
                         {
-                            // After entry wait (2000) + gaze window (3000), so Not-gazed + open door
-                            // latches Press-same before these three presses are counted.
-                            DateTime afterGaze = validationTime.AddMilliseconds(2000 + 3000 + 100);
                             m1Validations.Add((true, afterGaze));
                             m1Validations.Add((true, afterGaze.AddMilliseconds(400)));
                             m1Validations.Add((true, afterGaze.AddMilliseconds(800)));
