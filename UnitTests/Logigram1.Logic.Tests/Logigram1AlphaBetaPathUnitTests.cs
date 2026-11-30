@@ -16,7 +16,8 @@ namespace Logigram1.Logic.Tests
 
     /// <summary>
     /// I/O matrix for <see cref="Logigram1AlphaBetaPathUnit"/> Idle, entry, gaze, post-gaze door exits,
-    /// Press-same Validation×3 / same-select → Alpha, and Press-same → Press-different (stories 4.3–4.9).
+    /// Press-same Validation×3 / same-select → Alpha, Press-same → Press-different, and
+    /// Press-different → Beta (stories 4.3–4.10).
     /// </summary>
     [TestClass]
     [DoNotParallelize]
@@ -3097,6 +3098,388 @@ namespace Logigram1.Logic.Tests
 
             Assert.IsFalse(states.Exists(s =>
                 s.Status != null && s.Status.StartsWith("ab-press-different:", StringComparison.Ordinal)));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_SecondDiffSelect_EmitsBetaThenIdle()
+        {
+            var states = new List<LogigramState>();
+            var evidence = new List<LogigramEvidence>();
+            var outcomes = new List<LogigramOutcome>();
+            var outcomeOts = new List<DateTime>();
+            var stateTimes = new List<(string Status, int PersonId, DateTime Ot)>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (100, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime betaSelect = enterPd.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_SecondDiffSelect_EmitsBetaThenIdle)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                var writer = AttachWriter(pipeline, unit, states, evidence, outcomes, stateTimes, outcomeOts);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto12V"), betaSelect));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(1, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(1, writer.OutcomeEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.IsNull(unit.TryGetBaselineSelectModule(100, personId: 1), "Beta Idle clears the cycle.");
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-different:", StringComparison.Ordinal)
+                && s.BatteryId == 100
+                && s.PersonId == 1));
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Beta, outcomes[0].Regulation);
+            Assert.AreEqual(100, outcomes[0].BatteryId);
+            Assert.AreEqual(1, outcomes[0].PersonId);
+
+            DateTime pdOt = stateTimes.Find(s =>
+                s.PersonId == 1
+                && s.Status != null
+                && s.Status.StartsWith("ab-press-different:", StringComparison.Ordinal)).Ot;
+            DateTime idleOt = stateTimes.Find(s =>
+                s.PersonId == 1
+                && s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)).Ot;
+            Assert.IsTrue(outcomeOts[0] > pdOt, "Beta must follow Press-different enter State.");
+            Assert.IsTrue(idleOt >= outcomeOts[0], "Idle must not precede Beta.");
+        }
+
+        [TestMethod]
+        public void PressDifferent_BorneSelect_EmitsBetaThenIdle()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (101, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 2,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(400);
+            DateTime borne = enterPd.AddMilliseconds(300);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_BorneSelect_EmitsBetaThenIdle)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                var writer = AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M2-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M2-SelectModule", "2_BornePositive"), borne));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(1, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(1, writer.OutcomeEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+            }
+
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Beta, outcomes[0].Regulation);
+            Assert.AreEqual(101, outcomes[0].BatteryId);
+            Assert.AreEqual(2, outcomes[0].PersonId);
+        }
+
+        [TestMethod]
+        public void PressDifferent_SameBaselineSelect_StaysThenDiffSelect_EmitsBeta()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (102, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime sameBaseline = enterPd.AddMilliseconds(400);
+            DateTime laterDiff = sameBaseline.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_SameBaselineSelect_StaysThenDiffSelect_EmitsBeta)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                var writer = AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto6V"), sameBaseline));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto12V"), laterDiff));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(1, unit.BetaDecisionEmitCount, "Latch must survive same-baseline Select so a later Diff can Beta.");
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(1, writer.OutcomeEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.IsNull(unit.TryGetBaselineSelectModule(102, personId: 1), "Beta Idle clears the cycle.");
+            }
+
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Beta, outcomes[0].Regulation);
+            Assert.AreEqual(102, outcomes[0].BatteryId);
+            Assert.AreEqual(1, outcomes[0].PersonId);
+        }
+
+        [TestMethod]
+        public void PressDifferent_AfterBetaIdle_LaterDiffSelectBeforePressSame_NoSecondBeta()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (108, start, start.AddSeconds(80)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime betaSelect = enterPd.AddMilliseconds(400);
+            DateTime reSelect = betaSelect.AddMilliseconds(600);
+            DateTime reValidation = reSelect.AddMilliseconds(200);
+            // Advance past EntryNoCreateMs without CreationWindowFlush (that also resolves gaze → door-open Press-same).
+            DateTime entryTick = reValidation.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 1);
+            DateTime earlyDiff = entryTick.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_AfterBetaIdle_LaterDiffSelectBeforePressSame_NoSecondBeta)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto12V"), betaSelect));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto6V"), reSelect));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), reValidation));
+                events.Add((ObjectBound(
+                    Logigram1AlphaBetaPathUnit.Generateur1Label,
+                    new Vector3(0, 0, 2),
+                    new Vector3(1, 1, 1)), entryTick));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), earlyDiff));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.BetaDecisionEmitCount, "EmitCycleIdle must clear Press-different latch; Diff during re-entry must not Beta.");
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(2, unit.EntryEmitCount, "Idle after Beta must allow a later Validation to enter.");
+                Assert.AreEqual(1, unit.PressSameEmitCount, "Second cycle must still be before Press-same (only first-cycle count).");
+            }
+
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Beta, outcomes[0].Regulation);
+        }
+
+        [TestMethod]
+        public void PressDifferent_ValidationLabelSelect_StaysNoBeta()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (103, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "1_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime validationLabel = enterPd.AddMilliseconds(300);
+            DateTime lowerLabel = validationLabel.AddMilliseconds(200);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_ValidationLabelSelect_StaysNoBeta)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "1_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "1_Bouton de validation"), validationLabel));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "1_bouton de validation"), lowerLabel));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("1_Moto6V", unit.TryGetBaselineSelectModule(103, personId: 1));
+            }
+
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_BoolValidation_StaysNoBeta()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (104, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime boolVal1 = enterPd.AddMilliseconds(300);
+            DateTime boolVal2 = boolVal1.AddMilliseconds(400);
+            DateTime boolVal3 = boolVal2.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_BoolValidation_StaysNoBeta)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), boolVal1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), boolVal2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), boolVal3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("2_Moto6V", unit.TryGetBaselineSelectModule(104, personId: 1));
+            }
+
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_EmptySelect_StaysNoBeta()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (105, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime emptySelect = enterPd.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_EmptySelect_StaysNoBeta)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", string.Empty), emptySelect));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("2_Moto6V", unit.TryGetBaselineSelectModule(105, personId: 1));
+            }
+
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_EnterOnlyDiffSelect_NoBeta()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (106, start, start.AddSeconds(40)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_EnterOnlyDiffSelect_NoBeta)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("2_Moto6V", unit.TryGetBaselineSelectModule(106, personId: 1));
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-different:", StringComparison.Ordinal)
+                && s.BatteryId == 106
+                && s.PersonId == 1));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_OtherPersonDiffSelect_NoCrossTalkBeta()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (107, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "1_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime otherSelect = enterPd.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_OtherPersonDiffSelect_NoCrossTalkBeta)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "1_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M2-SelectModule", "2_Moto12V"), otherSelect));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("1_Moto6V", unit.TryGetBaselineSelectModule(107, personId: 1));
+            }
+
             Assert.AreEqual(0, outcomes.Count);
         }
 

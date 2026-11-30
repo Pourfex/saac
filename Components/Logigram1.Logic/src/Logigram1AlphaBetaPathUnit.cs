@@ -22,8 +22,9 @@ namespace SAAC.Logigram1.Logic
     /// three true Validations land inside <see cref="AlphaWindowMs"/>, or three same-baseline
     /// SelectModule+Validation pairs land inside that window (separate burst; empty baseline skips
     /// the pair detector). A non-validation SelectModule ≠ entry baseline leaves Press-same into
-    /// Press-different (<c>ab-press-different:</c>, State only; no Outcome). The designated writer
-    /// remains the sole Outcome producer; then cycle Idle after Alpha.
+    /// Press-different (<c>ab-press-different:</c>, State only on enter). While Press-different is
+    /// latched, a later non-validation SelectModule ≠ baseline posts Beta via the writer then
+    /// cycle Idle. The designated writer remains the sole Outcome producer.
     /// Independent of <see cref="Logigram1GammaPathUnit"/>.
     /// </summary>
     public class Logigram1AlphaBetaPathUnit
@@ -46,7 +47,7 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Status prefix for Press-same (door open after Gazed or Not-gazed).</summary>
         public const string PressSameStatusPrefix = "ab-press-same:";
 
-        /// <summary>Status prefix for Press-different (DIFF_BUTTON exit from Press-same; State only).</summary>
+        /// <summary>Status prefix for Press-different (DIFF_BUTTON exit from Press-same; holding until Beta or 4.11).</summary>
         public const string PressDifferentStatusPrefix = "ab-press-different:";
 
         /// <summary>
@@ -127,6 +128,9 @@ namespace SAAC.Logigram1.Logic
         // Latched on ab-press-same: until Alpha (Idle reset) or DIFF_BUTTON → Press-different (E4.4–E4.6).
         private readonly HashSet<(int BatteryId, int PersonId)> pressSameLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
+        // Latched on ab-press-different: until Beta (Idle reset) or 4.11 door/gaze loop.
+        private readonly HashSet<(int BatteryId, int PersonId)> pressDifferentLatchedByCycle =
+            new HashSet<(int BatteryId, int PersonId)>();
         private readonly Dictionary<(int BatteryId, int PersonId), DateTime> pressSameLatchOtByCycle =
             new Dictionary<(int BatteryId, int PersonId), DateTime>();
         private readonly Dictionary<(int BatteryId, int PersonId), PressSameBurst> pressSameBurstByCycle =
@@ -185,7 +189,8 @@ namespace SAAC.Logigram1.Logic
 
         /// <summary>
         /// Gets Battery+Person-scoped regulation decisions for the designated writer.
-        /// Posts <see cref="LogigramRegulation.Alpha"/> only when the third in-window Press-same Validation qualifies.
+        /// Posts <see cref="LogigramRegulation.Alpha"/> when a Press-same Alpha detector fires,
+        /// or <see cref="LogigramRegulation.Beta"/> when Press-different sees a Select ≠ baseline.
         /// Pipe to <see cref="LogigramOutcomeWriter.RegulationDecisionWithBatteryIn"/>.
         /// </summary>
         public Emitter<(LogigramRegulation Regulation, int BatteryId, int PersonId)> RegulationDecisionWithBatteryOut { get; }
@@ -217,8 +222,11 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Gets how many Press-different States were posted (DIFF_BUTTON exit from Press-same).</summary>
         public long PressDifferentEmitCount { get; private set; }
 
-        /// <summary>Gets how many Alpha regulation decisions were posted (Press-same Validation×3).</summary>
+        /// <summary>Gets how many Alpha regulation decisions were posted (Press-same Validation×3 / same-select×3).</summary>
         public long AlphaDecisionEmitCount { get; private set; }
+
+        /// <summary>Gets how many Beta regulation decisions were posted (Press-different DIFF_SELECT_WHILE_PD).</summary>
+        public long BetaDecisionEmitCount { get; private set; }
         /// <summary>
         /// Adds a receiver that primes Idle State emission once (Analysis sibling runner).
         /// Call before the pipeline runs.
@@ -601,6 +609,7 @@ namespace SAAC.Logigram1.Logic
 
             // END_TRIGGER = DIFF_BUTTON: non-empty non-validation Select ≠ non-empty baseline → Press-different (State only).
             // IGNORE_VALIDATION_SELECT / SAME_STAYS / EMPTY_BASELINE / empty Select stay Press-same.
+            // Enter Select returns here — Beta needs a later Select while Press-different latched (4.10 / 4.11).
             if (this.pressSameLatchedByCycle.Contains(key)
                 && this.baselineSelectByCycle.TryGetValue(key, out string baseline)
                 && !string.IsNullOrEmpty(baseline)
@@ -609,6 +618,26 @@ namespace SAAC.Logigram1.Logic
                 && !string.Equals(value, baseline, StringComparison.Ordinal))
             {
                 this.EmitPressDifferent(key, originatingTime);
+                return;
+            }
+
+            // BETA_TRIGGER = DIFF_SELECT_WHILE_PD: while Press-different latched, non-empty non-validation
+            // Select ≠ baseline → Beta via writer then Idle. Same-baseline / validation-label / empty stay.
+            if (this.pressDifferentLatchedByCycle.Contains(key)
+                && this.baselineSelectByCycle.TryGetValue(key, out string pdBaseline)
+                && !string.IsNullOrEmpty(pdBaseline)
+                && !string.IsNullOrEmpty(value)
+                && !IsValidationSelectLabel(value)
+                && !string.Equals(value, pdBaseline, StringComparison.Ordinal))
+            {
+                DateTime regulationTime = EnsureStrictlyIncreasing(
+                    originatingTime,
+                    ref this.lastRegulationOriginatingTime);
+                this.RegulationDecisionWithBatteryOut.Post(
+                    (LogigramRegulation.Beta, key.BatteryId, key.PersonId),
+                    regulationTime);
+                this.BetaDecisionEmitCount++;
+                this.EmitCycleIdle(key, regulationTime);
                 return;
             }
 
@@ -897,11 +926,12 @@ namespace SAAC.Logigram1.Logic
 
         private void EmitPressDifferent((int BatteryId, int PersonId) key, DateTime originatingTime)
         {
-            // Leave Press-same: clear latch + both bursts / latch OT; keep baseline for 4.10; no Outcome.
+            // Leave Press-same: clear latch + both bursts / latch OT; keep baseline for 4.10; latch Press-different; no Outcome.
             this.pressSameLatchedByCycle.Remove(key);
             this.pressSameLatchOtByCycle.Remove(key);
             this.pressSameBurstByCycle.Remove(key);
             this.pressSameSameSelectBurstByCycle.Remove(key);
+            this.pressDifferentLatchedByCycle.Add(key);
 
             this.EmitNodeFire(
                 status: $"{PressDifferentStatusPrefix} different button",
@@ -921,6 +951,7 @@ namespace SAAC.Logigram1.Logic
             this.gazedLatchedByCycle.Remove(key);
             this.notGazedLatchedByCycle.Remove(key);
             this.pressSameLatchedByCycle.Remove(key);
+            this.pressDifferentLatchedByCycle.Remove(key);
             this.pressSameLatchOtByCycle.Remove(key);
             this.pressSameBurstByCycle.Remove(key);
             this.pressSameSameSelectBurstByCycle.Remove(key);
@@ -1162,7 +1193,7 @@ namespace SAAC.Logigram1.Logic
 
         /// <summary>
         /// IGNORE_VALIDATION_SELECT: SelectModule payloads whose text (after optional <c>1_</c>/<c>2_</c>)
-        /// equals "Bouton de validation" (case-insensitive) do not leave Press-same.
+        /// equals "Bouton de validation" (case-insensitive) do not leave Press-same and do not emit Beta.
         /// </summary>
         private static bool IsValidationSelectLabel(string selection)
         {
