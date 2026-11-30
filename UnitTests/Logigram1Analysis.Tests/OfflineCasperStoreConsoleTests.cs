@@ -1558,7 +1558,7 @@ namespace Logigram1Analysis.Tests
                 Assert.AreEqual(
                     0,
                     ReadAnalysisOutcomesWithTime(outputPds).Count,
-                    "AlphaBetaPath must not emit Outcomes this story.");
+                    "This fixture emits no Outcomes.");
             }
             finally
             {
@@ -1626,7 +1626,58 @@ namespace Logigram1Analysis.Tests
                 Assert.AreEqual(
                     0,
                     ReadAnalysisOutcomesWithTime(outputPds).Count,
-                    "Entry must not emit Outcomes.");
+                    "This fixture emits no Outcomes.");
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
+        /// <summary>AlphaBetaPath: Press-same Validation×3 persists one stamped Alpha Outcome.</summary>
+        [TestMethod]
+        public void Run_WithAlphaBetaPath_PressSameValidationX3_PersistsAlpha()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-ab-alpha-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "AbAlpha.pds");
+            string configPath = Path.Combine(folder, "logigram1.json");
+            DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.AlphaBetaPathRequiredTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (24, start, start.AddSeconds(60)),
+                    },
+                    validationPressed: true,
+                    createInEntryWindow: false,
+                    pressSameValidationAlpha: true);
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pds)
+                    + ", \"EnabledUnits\": [ \"Logigram1.AlphaBetaPath\" ] }");
+
+                var stdout = new StringWriter();
+                var stderr = new StringWriter();
+                int exit = OfflineCasperStoreConsole.Run(new[] { "--config", configPath }, stdout, stderr);
+
+                Assert.AreEqual(0, exit, stderr.ToString());
+                string outputPds = Path.Combine(folder, "AbAlpha.Logigram1Analysis.pds");
+                Assert.IsTrue(File.Exists(outputPds), stdout.ToString());
+
+                var alphas = ReadAnalysisOutcomes(outputPds)
+                    .Where(outcome => outcome.Regulation == LogigramRegulation.Alpha)
+                    .ToList();
+                Assert.AreEqual(1, alphas.Count, "Expected exactly one Alpha Outcome.");
+                Assert.AreEqual(24, alphas[0].BatteryId);
+                Assert.AreEqual(1, alphas[0].PersonId);
             }
             finally
             {
@@ -1754,7 +1805,7 @@ namespace Logigram1Analysis.Tests
                     outcomes.Any(outcome =>
                         outcome.Regulation == LogigramRegulation.Alpha
                         || outcome.Regulation == LogigramRegulation.Beta),
-                    "No Alpha/Beta Outcomes this story.");
+                    "This fixture emits no Alpha or Beta Outcomes.");
             }
             finally
             {
@@ -1828,7 +1879,7 @@ namespace Logigram1Analysis.Tests
                     outcomes.Any(outcome =>
                         outcome.Regulation == LogigramRegulation.Alpha
                         || outcome.Regulation == LogigramRegulation.Beta),
-                    "No Alpha/Beta Outcomes this story.");
+                    "This fixture emits no Alpha or Beta Outcomes.");
             }
             finally
             {
@@ -2366,6 +2417,10 @@ namespace Logigram1Analysis.Tests
         /// When true with Validation pressed, writes a second new Module-status id shortly after Validation
         /// so AlphaBeta stays Idle (create-in-window).
         /// </param>
+        /// <param name="pressSameValidationAlpha">
+        /// When true with Validation pressed, opens Porte1 and writes three later M1 Validations so
+        /// Press-same Validation×3 can persist Alpha. Other fixtures leave this false.
+        /// </param>
         private static Dataset CreatePreTestShapedDataset(
             string folder,
             string pdsPath,
@@ -2378,7 +2433,8 @@ namespace Logigram1Analysis.Tests
             bool selectInNode2Window = false,
             double moduleOffsetSeconds = 0,
             bool validationPressed = false,
-            bool createInEntryWindow = false)
+            bool createInEntryWindow = false,
+            bool pressSameValidationAlpha = false)
         {
             DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
 
@@ -2469,7 +2525,8 @@ namespace Logigram1Analysis.Tests
                 selectInNode2Window: selectInNode2Window,
                 moduleOffsetSeconds: moduleOffsetSeconds,
                 validationPressed: validationPressed,
-                createInEntryWindow: createInEntryWindow);
+                createInEntryWindow: createInEntryWindow,
+                pressSameValidationAlpha: pressSameValidationAlpha);
 
             var dataset = new Dataset(Path.GetFileNameWithoutExtension(pdsPath), pdsPath, autoSave: true);
             Session session = dataset.AddEmptySession("Session");
@@ -2550,7 +2607,8 @@ namespace Logigram1Analysis.Tests
             bool selectInNode2Window = false,
             double moduleOffsetSeconds = 0,
             bool validationPressed = false,
-            bool createInEntryWindow = false)
+            bool createInEntryWindow = false,
+            bool pressSameValidationAlpha = false)
         {
             string storePath = storeRoot ?? Path.Combine(folder, storeName);
             Directory.CreateDirectory(storePath);
@@ -2576,7 +2634,8 @@ namespace Logigram1Analysis.Tests
                         selectInNode2Window,
                         moduleOffsetSeconds,
                         validationPressed,
-                        createInEntryWindow);
+                        createInEntryWindow,
+                        pressSameValidationAlpha);
                 }
 
                 if (node3Topics != null)
@@ -2618,7 +2677,8 @@ namespace Logigram1Analysis.Tests
             bool selectInNode2Window = false,
             double moduleOffsetSeconds = 0,
             bool validationPressed = false,
-            bool createInEntryWindow = false)
+            bool createInEntryWindow = false,
+            bool pressSameValidationAlpha = false)
         {
             double selectOffsetSeconds = selectInNode2Window ? 1.0 : 3.0;
             DateTime validationTime = time.AddSeconds(selectOffsetSeconds + 0.2);
@@ -2642,9 +2702,11 @@ namespace Logigram1Analysis.Tests
                         break;
 
                     case "Porte1 ouverture":
+                        // Open only for the Press-same ×3 fixture; other fixtures keep the door closed.
+                        bool porte1Open = pressSameValidationAlpha;
                         Generators.Sequence(
                                 pipeline,
-                                new[] { (new ValueTuple<bool, Vector3>(false, Vector3.Zero), time.AddSeconds(0.5)) })
+                                new[] { (new ValueTuple<bool, Vector3>(porte1Open, Vector3.Zero), time.AddSeconds(0.5)) })
                             .Write(topic, store);
                         break;
 
@@ -2671,10 +2733,21 @@ namespace Logigram1Analysis.Tests
                         break;
 
                     case "M1-Validation":
-                        Generators.Sequence(
-                                pipeline,
-                                new[] { (validationPressed, validationTime) })
-                            .Write(topic, store);
+                        var m1Validations = new List<(bool, DateTime)>
+                        {
+                            (validationPressed, validationTime),
+                        };
+                        if (pressSameValidationAlpha && validationPressed)
+                        {
+                            // After entry wait (2000) + gaze window (3000), so Not-gazed + open door
+                            // latches Press-same before these three presses are counted.
+                            DateTime afterGaze = validationTime.AddMilliseconds(2000 + 3000 + 100);
+                            m1Validations.Add((true, afterGaze));
+                            m1Validations.Add((true, afterGaze.AddMilliseconds(400)));
+                            m1Validations.Add((true, afterGaze.AddMilliseconds(800)));
+                        }
+
+                        Generators.Sequence(pipeline, m1Validations).Write(topic, store);
                         break;
 
                     case "M2-Validation":

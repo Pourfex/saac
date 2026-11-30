@@ -18,6 +18,9 @@ namespace SAAC.Logigram1.Logic
     /// then a <see cref="GazeWindowMs"/> gaze window: cumulative same-side sphere-raycast dwell
     /// ≥ <see cref="GazeDwellMs"/> → <c>ab-gazed:</c>; else at window end → <c>ab-not-gazed:</c>.
     /// From Gazed or Not-gazed: same-side door closed → cycle Idle (<c>ab-idle:</c>); door open → Press-same (<c>ab-press-same:</c>).
+    /// While Press-same, three true Validations inside <see cref="AlphaWindowMs"/> post
+    /// <see cref="LogigramRegulation.Alpha"/> via <see cref="RegulationDecisionWithBatteryOut"/>
+    /// (the designated writer remains the sole Outcome producer), then cycle Idle.
     /// Independent of <see cref="Logigram1GammaPathUnit"/>.
     /// </summary>
     public class Logigram1AlphaBetaPathUnit
@@ -55,6 +58,12 @@ namespace SAAC.Logigram1.Logic
         /// SELECT_PAIR = CO_ARRIVAL_2S: same-side, same-Battery SelectModule and Validation must co-arrive within this many ms OT.
         /// </summary>
         public const int SelectPairMs = 2000;
+
+        /// <summary>
+        /// Press-same Validation×3 burst (ms). The first counted true Validation starts the window;
+        /// the third must have originating time ≤ first + <see cref="AlphaWindowMs"/>.
+        /// </summary>
+        public const int AlphaWindowMs = 10000;
 
         /// <summary>Post-entry gaze window duration (ms).</summary>
         public const int GazeWindowMs = 3000;
@@ -108,6 +117,15 @@ namespace SAAC.Logigram1.Logic
         // Latched after ab-not-gazed: until same-side door routes to Idle or Press-same (E4.3b).
         private readonly HashSet<(int BatteryId, int PersonId)> notGazedLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
+        // Latched on ab-press-same: until Validation×3 posts Alpha and resets the cycle (E4.4).
+        private readonly HashSet<(int BatteryId, int PersonId)> pressSameLatchedByCycle =
+            new HashSet<(int BatteryId, int PersonId)>();
+        private readonly Dictionary<(int BatteryId, int PersonId), PressSameBurst> pressSameBurstByCycle =
+            new Dictionary<(int BatteryId, int PersonId), PressSameBurst>();
+        private readonly Dictionary<(int BatteryId, int PersonId), DateTime> lastValidationOtByCycle =
+            new Dictionary<(int BatteryId, int PersonId), DateTime>();
+        // Latest new Module-status id OT per Battery. Side tie uses SelectPairMs; not a Battery-wide abort.
+        private readonly Dictionary<int, DateTime> lastNewModuleOtByBattery = new Dictionary<int, DateTime>();
         // DOOR_TRIGGER = LATEST_AT_NODE: side-keyed latest Porte open/closed (Item1).
         private readonly Dictionary<int, bool> doorOpenBySide = new Dictionary<int, bool>();
         private readonly Dictionary<string, (Vector3 Center, Vector3 Size)> objectBoundsByName =
@@ -116,6 +134,7 @@ namespace SAAC.Logigram1.Logic
         private int topicInputCount;
         private DateTime lastStateOriginatingTime = DateTime.MinValue;
         private DateTime lastEvidenceOriginatingTime = DateTime.MinValue;
+        private DateTime lastRegulationOriginatingTime = DateTime.MinValue;
         private readonly HashSet<int> idleEmittedBatteries = new HashSet<int>();
         /// <summary>
         /// Initializes a new instance of the <see cref="Logigram1AlphaBetaPathUnit"/> class.
@@ -136,6 +155,9 @@ namespace SAAC.Logigram1.Logic
 
             this.StateOut = pipeline.CreateEmitter<LogigramState>(this, $"{name}-State");
             this.EvidenceOut = pipeline.CreateEmitter<LogigramEvidence>(this, $"{name}-Evidence");
+            this.RegulationDecisionWithBatteryOut = pipeline.CreateEmitter<(LogigramRegulation Regulation, int BatteryId, int PersonId)>(
+                this,
+                $"{name}-RegulationDecisionWithBattery");
         }
 
         /// <summary>
@@ -144,9 +166,17 @@ namespace SAAC.Logigram1.Logic
         public Emitter<LogigramState> StateOut { get; }
 
         /// <summary>
-        /// Gets the path/node evidence emitter (unused for Outcomes this story; reserved for later FSM).
+        /// Gets the path/node evidence emitter. Pipe to <see cref="LogigramOutcomeWriter.EvidenceIn"/>.
+        /// This unit never writes <see cref="LogigramOutcome"/>.
         /// </summary>
         public Emitter<LogigramEvidence> EvidenceOut { get; }
+
+        /// <summary>
+        /// Gets Battery+Person-scoped regulation decisions for the designated writer.
+        /// Posts <see cref="LogigramRegulation.Alpha"/> only when the third in-window Press-same Validation qualifies.
+        /// Pipe to <see cref="LogigramOutcomeWriter.RegulationDecisionWithBatteryIn"/>.
+        /// </summary>
+        public Emitter<(LogigramRegulation Regulation, int BatteryId, int PersonId)> RegulationDecisionWithBatteryOut { get; }
 
         /// <summary>Gets how many topic hits were observed (any input).</summary>
         public long TopicHitCount { get; private set; }
@@ -169,8 +199,11 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Gets how many Not-gazed States were posted.</summary>
         public long NotGazedEmitCount { get; private set; }
 
-        /// <summary>Gets how many Press-same States were posted.</summary>
+        /// <summary>Gets how many Press-same States were posted (door open into Press-same).</summary>
         public long PressSameEmitCount { get; private set; }
+
+        /// <summary>Gets how many Alpha regulation decisions were posted (Press-same Validation×3).</summary>
+        public long AlphaDecisionEmitCount { get; private set; }
         /// <summary>
         /// Adds a receiver that primes Idle State emission once (Analysis sibling runner).
         /// Call before the pipeline runs.
@@ -524,6 +557,11 @@ namespace SAAC.Logigram1.Logic
             {
                 this.pendingByCycle.Remove(key);
             }
+
+            // New id only (duplicates returned above). Entry's Battery-wide pending cancel is unchanged.
+            // Attribute this Module to a person only when that side's Select or Validation co-arrives.
+            this.lastNewModuleOtByBattery[batteryId] = originatingTime;
+            this.AbortPressSameBurstsAttributedToModule(batteryId, originatingTime);
         }
 
         private void OnSelectModule(string selection, string topicName, DateTime originatingTime)
@@ -539,6 +577,11 @@ namespace SAAC.Logigram1.Logic
             (int BatteryId, int PersonId) key = (batteryId, personId);
             string value = selection ?? string.Empty;
             this.lastSelectByCycle[key] = (value, originatingTime);
+
+            if (this.IsNewModuleWithinSelectPair(batteryId, originatingTime))
+            {
+                this.AbortPressSameValidationBurst(key);
+            }
 
             if (!this.pendingByCycle.TryGetValue(key, out PendingCreationWindow pending))
             {
@@ -568,6 +611,22 @@ namespace SAAC.Logigram1.Logic
             int personId = side.Value;
             int batteryId = this.ResolveBatteryId(originatingTime);
             (int BatteryId, int PersonId) key = (batteryId, personId);
+            this.lastValidationOtByCycle[key] = originatingTime;
+
+            // Press-same ×3 must run before the entered-cycle drop, or counted presses never start.
+            if (this.pressSameLatchedByCycle.Contains(key))
+            {
+                if (this.IsNewModuleWithinSelectPair(batteryId, originatingTime))
+                {
+                    this.AbortPressSameValidationBurst(key);
+                }
+                else
+                {
+                    this.TryCountPressSameValidation(key, originatingTime);
+                }
+
+                return;
+            }
 
             // One pending creation-window per Battery×Person; ignore further Validations until it resolves.
             if (this.pendingByCycle.ContainsKey(key))
@@ -577,7 +636,7 @@ namespace SAAC.Logigram1.Logic
 
             if (this.enteredByCycle.TryGetValue(key, out bool entered) && entered)
             {
-                // Already on path for this Battery×Person — entry is once per cycle this story.
+                // Already on path for this Battery×Person — entry is once per cycle until Idle.
                 return;
             }
 
@@ -788,7 +847,10 @@ namespace SAAC.Logigram1.Logic
 
         private void EmitPressSame((int BatteryId, int PersonId) key, DateTime originatingTime)
         {
-            // Press-same keeps the cycle entered (Alpha detectors are later stories).
+            // Press-same keeps the cycle entered. The ×3 burst clock starts at the first counted press, not this door OT.
+            this.pressSameLatchedByCycle.Add(key);
+            this.pressSameBurstByCycle[key] = new PressSameBurst();
+
             this.EmitNodeFire(
                 status: $"{PressSameStatusPrefix} door open",
                 evidenceId: $"{PressSameStatusPrefix}door:open",
@@ -806,6 +868,10 @@ namespace SAAC.Logigram1.Logic
             this.baselineSelectByCycle.Remove(key);
             this.gazedLatchedByCycle.Remove(key);
             this.notGazedLatchedByCycle.Remove(key);
+            this.pressSameLatchedByCycle.Remove(key);
+            this.pressSameBurstByCycle.Remove(key);
+            this.lastValidationOtByCycle.Remove(key);
+            this.lastSelectByCycle.Remove(key);
 
             this.EmitNodeFire(
                 status: $"{IdleStatusPrefix} AlphaBetaPath",
@@ -815,6 +881,126 @@ namespace SAAC.Logigram1.Logic
                 personId: key.PersonId);
             this.IdleEmitCount++;
         }
+
+        private void TryCountPressSameValidation((int BatteryId, int PersonId) key, DateTime originatingTime)
+        {
+            if (!this.pressSameBurstByCycle.TryGetValue(key, out PressSameBurst burst) || burst.Aborted)
+            {
+                return;
+            }
+
+            if (!burst.WindowStart.HasValue)
+            {
+                burst.WindowStart = originatingTime;
+                burst.Count = 1;
+            }
+            else if (IsWithinAlphaWindow(burst.WindowStart.Value, originatingTime))
+            {
+                burst.Count++;
+            }
+            else
+            {
+                // Past the deadline: seal this burst so a later reverse-ordered in-window OT cannot finish Alpha.
+                // Stay on Press-same (4.9 owns the no-Alpha exit).
+                burst.Aborted = true;
+                return;
+            }
+
+            int n = burst.Count;
+            if (n < 1 || n > 3)
+            {
+                return;
+            }
+
+            DateTime stateTime = this.EmitNodeFire(
+                status: $"{PressSameStatusPrefix}val:{n}",
+                evidenceId: $"{PressSameStatusPrefix}val:{n}",
+                originatingTime: originatingTime,
+                batteryId: key.BatteryId,
+                personId: key.PersonId);
+
+            if (n < 3)
+            {
+                return;
+            }
+
+            // Outcome must not precede the val:3 State. Idle reset follows the regulation post.
+            DateTime regulationTime = EnsureStrictlyIncreasing(
+                stateTime > originatingTime ? stateTime : originatingTime,
+                ref this.lastRegulationOriginatingTime);
+            this.RegulationDecisionWithBatteryOut.Post(
+                (LogigramRegulation.Alpha, key.BatteryId, key.PersonId),
+                regulationTime);
+            this.AlphaDecisionEmitCount++;
+
+            this.EmitCycleIdle(key, regulationTime);
+        }
+
+        private void AbortPressSameBurstsAttributedToModule(int batteryId, DateTime moduleTime)
+        {
+            var matched = new List<(int BatteryId, int PersonId)>();
+            foreach ((int BatteryId, int PersonId) key in this.pressSameLatchedByCycle)
+            {
+                if (key.BatteryId == batteryId && this.PersonCoArrivesWithModule(key, moduleTime))
+                {
+                    matched.Add(key);
+                }
+            }
+
+            foreach ((int BatteryId, int PersonId) key in matched)
+            {
+                this.AbortPressSameValidationBurst(key);
+            }
+        }
+
+        private void AbortPressSameValidationBurst((int BatteryId, int PersonId) key)
+        {
+            if (!this.pressSameLatchedByCycle.Contains(key))
+            {
+                return;
+            }
+
+            if (!this.pressSameBurstByCycle.TryGetValue(key, out PressSameBurst burst))
+            {
+                burst = new PressSameBurst();
+                this.pressSameBurstByCycle[key] = burst;
+            }
+
+            // Stay on Press-same. Clear this person's ×3 only; the other person is a different key.
+            burst.Aborted = true;
+            burst.Count = 0;
+            burst.WindowStart = null;
+        }
+
+        private bool PersonCoArrivesWithModule((int BatteryId, int PersonId) key, DateTime moduleTime)
+        {
+            if (this.lastSelectByCycle.TryGetValue(key, out (string Selection, DateTime Time) select)
+                && IsWithinSelectPair(select.Time, moduleTime))
+            {
+                return true;
+            }
+
+            if (this.lastValidationOtByCycle.TryGetValue(key, out DateTime validationTime)
+                && IsWithinSelectPair(validationTime, moduleTime))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool IsNewModuleWithinSelectPair(int batteryId, DateTime originatingTime)
+        {
+            return this.lastNewModuleOtByBattery.TryGetValue(batteryId, out DateTime moduleTime)
+                && IsWithinSelectPair(moduleTime, originatingTime);
+        }
+
+        private static bool IsWithinAlphaWindow(DateTime first, DateTime candidate)
+        {
+            double deltaMs = (candidate - first).TotalMilliseconds;
+            return deltaMs >= 0 && deltaMs <= AlphaWindowMs;
+        }
+
         private HashSet<int> GetOrCreateSeenModules(int batteryId)
         {
             if (!this.seenModuleIdsByBattery.TryGetValue(batteryId, out HashSet<int> seen))
@@ -930,6 +1116,15 @@ namespace SAAC.Logigram1.Logic
             public DateTime? LastSampleTime { get; set; }
 
             public bool LastWasHit { get; set; }
+        }
+
+        private sealed class PressSameBurst
+        {
+            public int Count { get; set; }
+
+            public DateTime? WindowStart { get; set; }
+
+            public bool Aborted { get; set; }
         }
     }
 }

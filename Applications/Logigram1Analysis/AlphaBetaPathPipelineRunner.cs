@@ -18,9 +18,11 @@ namespace Logigram1Analysis
 
     /// <summary>
     /// Sibling Analysis runner for <c>Logigram1.AlphaBetaPath</c>: Idle prime + OT-ordered topics
-    /// → entry + gaze States. Does not rewrite <see cref="FirstUnitPipelineRunner"/> / Gamma OT-merge / Outcome writer.
-    /// When Gamma already wrote the analysis store, merges AlphaBeta States onto the shared
-    /// <see cref="LogigramState.StreamName"/> without dropping Gamma State/Outcome (one persist surface).
+    /// → path States, and Alpha Outcomes via <see cref="LogigramOutcomeWriter"/>.
+    /// Does not rewrite <see cref="FirstUnitPipelineRunner"/> / Gamma OT-merge / the writer's contract.
+    /// When Gamma already wrote the analysis store, merges AlphaBeta States and Outcomes onto the shared
+    /// <see cref="LogigramState.StreamName"/> / <see cref="LogigramOutcome.StreamName"/> streams
+    /// without dropping Gamma State/Outcome (one persist surface).
     /// </summary>
     public static class AlphaBetaPathPipelineRunner
     {
@@ -28,10 +30,10 @@ namespace Logigram1Analysis
         public const string AnalysisStoreName = FirstUnitPipelineRunner.AnalysisStoreName;
 
         /// <summary>
-        /// Runs AlphaBetaPath Idle + entry + gaze FSM and persists stamped
-        /// <c>ab-idle:</c> / <c>ab-entry:</c> / <c>ab-gazed:</c> / <c>ab-not-gazed:</c> State.
+        /// Runs AlphaBetaPath and persists stamped path State plus Alpha Outcomes from
+        /// <see cref="LogigramOutcomeWriter"/> (BatteryId + PersonId).
         /// When <paramref name="preserveExistingAnalysisStore"/> is true, rewrites the store with
-        /// existing Gamma State/Outcome plus new AlphaBeta States (no clear-clobber of Gamma).
+        /// existing Gamma State/Outcome plus new AlphaBeta State/Outcome (no clear-clobber of Gamma).
         /// When false, clear-before-write like the Gamma runner (AlphaBeta-only enable).
         /// </summary>
             /// <param name="dataset">Loaded input Dataset (required AlphaBeta topics already verified present).</param>
@@ -39,11 +41,11 @@ namespace Logigram1Analysis
         /// <param name="resolvedOutputPds">Validated absolute output <c>.pds</c> path.</param>
         /// <param name="inputStorePath">Absolute input Casper <c>.pds</c> (SESSION_ATTR session name).</param>
         /// <param name="preserveExistingAnalysisStore">
-        /// True when Gamma already persisted into the same store root; merge AlphaBeta onto shared State.
+        /// True when Gamma already persisted into the same store root; merge AlphaBeta onto shared State and Outcome.
         /// </param>
         /// <param name="findStreamByExactName">Stream lookup (defaults to console helper).</param>
         /// <param name="scrubDelaySec">
-        /// Signed seconds for new AlphaBeta State OTs. When preserving, Gamma State/Outcome are already delayed;
+        /// Signed seconds for new AlphaBeta State and Outcome OTs. When preserving, Gamma messages are already delayed;
         /// only new AlphaBeta messages are shifted here.
         /// </param>
         /// <exception cref="InvalidOperationException">Missing topic stream or persist failure.</exception>
@@ -114,10 +116,15 @@ namespace Logigram1Analysis
                 flushTime));
 
             var capturedStates = new List<(LogigramState State, DateTime OriginatingTime)>();
+            var capturedOutcomes = new List<(LogigramOutcome Outcome, DateTime OriginatingTime)>();
 
             using (Pipeline pipeline = Pipeline.Create(nameof(AlphaBetaPathPipelineRunner) + "-Run"))
             {
+                var writer = new LogigramOutcomeWriter(pipeline);
                 var alphaBeta = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                alphaBeta.EvidenceOut.PipeTo(writer.EvidenceIn);
+                alphaBeta.RegulationDecisionWithBatteryOut.PipeTo(writer.RegulationDecisionWithBatteryIn);
+
                 alphaBeta.StateOut.Do((state, envelope) =>
                 {
                     capturedStates.Add((
@@ -129,9 +136,17 @@ namespace Logigram1Analysis
                         },
                         envelope.OriginatingTime));
                 });
-
-                // Evidence reserved for later stories — not persisted this story.
-                alphaBeta.EvidenceOut.Do(_ => { });
+                writer.Out.Do((outcome, envelope) =>
+                {
+                    capturedOutcomes.Add((
+                        new LogigramOutcome
+                        {
+                            Regulation = outcome.Regulation,
+                            BatteryId = outcome.BatteryId,
+                            PersonId = outcome.PersonId,
+                        },
+                        envelope.OriginatingTime));
+                });
 
                 Generators.Sequence(pipeline, eventsWithFlush)
                     .PipeTo(alphaBeta.AddOrderedTopicInput());
@@ -147,12 +162,16 @@ namespace Logigram1Analysis
 
             // Existing Gamma messages are already scrub-shifted when preserve=true; shift only new AlphaBeta.
             var shiftedAlphaBeta = ScrubTimeShift.ApplyAndOrder(capturedStates, scrubDelaySec);
+            var shiftedAlphaBetaOutcomes = ScrubTimeShift.ApplyAndOrder(capturedOutcomes, scrubDelaySec);
             var mergedStates = new List<(LogigramState State, DateTime OriginatingTime)>();
             mergedStates.AddRange(existingStates);
             mergedStates.AddRange(shiftedAlphaBeta);
             mergedStates = ScrubTimeShift.ApplyAndOrder(mergedStates, scrubDelaySec: 0);
 
-            var shiftedOutcomes = ScrubTimeShift.ApplyAndOrder(existingOutcomes, scrubDelaySec: 0);
+            var mergedOutcomes = new List<(LogigramOutcome Outcome, DateTime OriginatingTime)>();
+            mergedOutcomes.AddRange(existingOutcomes);
+            mergedOutcomes.AddRange(shiftedAlphaBetaOutcomes);
+            mergedOutcomes = ScrubTimeShift.ApplyAndOrder(mergedOutcomes, scrubDelaySec: 0);
 
             string stagingRoot = storeRoot + ".staging-" + Guid.NewGuid().ToString("N");
             try
@@ -169,9 +188,9 @@ namespace Logigram1Analysis
                             .Write(LogigramState.StreamName, exporter);
                     }
 
-                    if (shiftedOutcomes.Count > 0)
+                    if (mergedOutcomes.Count > 0)
                     {
-                        Generators.Sequence(pipeline, shiftedOutcomes)
+                        Generators.Sequence(pipeline, mergedOutcomes)
                             .Write(LogigramOutcome.StreamName, exporter);
                     }
 
