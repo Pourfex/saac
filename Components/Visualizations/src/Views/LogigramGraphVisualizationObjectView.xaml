@@ -107,7 +107,7 @@
                     </Border>
 
                     <Border Width="80" Height="52" CornerRadius="2" BorderThickness="2"
-                            Margin="0,0,8,0">
+                            Margin="0,0,4,0">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="#EDEDED" />
@@ -123,6 +123,26 @@
                         </Border.Style>
                         <TextBlock Text="Press-same" FontSize="11" FontWeight="Bold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+
+                    <Border Width="96" Height="52" CornerRadius="2" BorderThickness="2"
+                            Margin="0,0,8,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#EDEDED" />
+                                <Setter Property="BorderBrush" Value="#555555" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPerson1PressDifferentHighlighted}" Value="True">
+                                        <Setter Property="Background" Value="#FFCC00" />
+                                        <Setter Property="BorderBrush" Value="#8B6914" />
+                                        <Setter Property="BorderThickness" Value="3" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="Press-different" FontSize="10" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextWrapping="Wrap" TextAlignment="Center" />
                     </Border>
 
                     <Border Width="52" Height="52" CornerRadius="2" BorderThickness="2"
@@ -291,7 +311,7 @@
                     </Border>
 
                     <Border Width="80" Height="52" CornerRadius="2" BorderThickness="2"
-                            Margin="0,0,8,0">
+                            Margin="0,0,4,0">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="#EDEDED" />
@@ -307,6 +327,26 @@
                         </Border.Style>
                         <TextBlock Text="Press-same" FontSize="11" FontWeight="Bold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+
+                    <Border Width="96" Height="52" CornerRadius="2" BorderThickness="2"
+                            Margin="0,0,8,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#EDEDED" />
+                                <Setter Property="BorderBrush" Value="#555555" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsPerson2PressDifferentHighlighted}" Value="True">
+                                        <Setter Property="Background" Value="#E87A2E" />
+                                        <Setter Property="BorderBrush" Value="#8B4513" />
+                                        <Setter Property="BorderThickness" Value="3" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="Press-different" FontSize="10" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextWrapping="Wrap" TextAlignment="Center" />
                     </Border>
 
                     <Border Width="52" Height="52" CornerRadius="2" BorderThickness="2"

@@ -21,7 +21,9 @@ namespace SAAC.Logigram1.Logic
     /// While Press-same, Alpha posts via <see cref="RegulationDecisionWithBatteryOut"/> when either
     /// three true Validations land inside <see cref="AlphaWindowMs"/>, or three same-baseline
     /// SelectModule+Validation pairs land inside that window (separate burst; empty baseline skips
-    /// the pair detector). The designated writer remains the sole Outcome producer; then cycle Idle.
+    /// the pair detector). A non-validation SelectModule ≠ entry baseline leaves Press-same into
+    /// Press-different (<c>ab-press-different:</c>, State only; no Outcome). The designated writer
+    /// remains the sole Outcome producer; then cycle Idle after Alpha.
     /// Independent of <see cref="Logigram1GammaPathUnit"/>.
     /// </summary>
     public class Logigram1AlphaBetaPathUnit
@@ -43,6 +45,10 @@ namespace SAAC.Logigram1.Logic
 
         /// <summary>Status prefix for Press-same (door open after Gazed or Not-gazed).</summary>
         public const string PressSameStatusPrefix = "ab-press-same:";
+
+        /// <summary>Status prefix for Press-different (DIFF_BUTTON exit from Press-same; State only).</summary>
+        public const string PressDifferentStatusPrefix = "ab-press-different:";
+
         /// <summary>
         /// Spike evidence only (story 4.2 Notes): max observed Validation→new-Module-status OT on Casper5.
         /// Not used by the entry FSM — see <see cref="EntryNoCreateMs"/>.
@@ -118,7 +124,7 @@ namespace SAAC.Logigram1.Logic
         // Latched after ab-not-gazed: until same-side door routes to Idle or Press-same (E4.3b).
         private readonly HashSet<(int BatteryId, int PersonId)> notGazedLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
-        // Latched on ab-press-same: until an Alpha detector posts and resets the cycle (E4.4 / E4.5).
+        // Latched on ab-press-same: until Alpha (Idle reset) or DIFF_BUTTON → Press-different (E4.4–E4.6).
         private readonly HashSet<(int BatteryId, int PersonId)> pressSameLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
         private readonly Dictionary<(int BatteryId, int PersonId), DateTime> pressSameLatchOtByCycle =
@@ -207,6 +213,9 @@ namespace SAAC.Logigram1.Logic
 
         /// <summary>Gets how many Press-same States were posted (door open into Press-same).</summary>
         public long PressSameEmitCount { get; private set; }
+
+        /// <summary>Gets how many Press-different States were posted (DIFF_BUTTON exit from Press-same).</summary>
+        public long PressDifferentEmitCount { get; private set; }
 
         /// <summary>Gets how many Alpha regulation decisions were posted (Press-same Validation×3).</summary>
         public long AlphaDecisionEmitCount { get; private set; }
@@ -590,13 +599,17 @@ namespace SAAC.Logigram1.Logic
                 this.AbortPressSameSameSelectBurst(key);
             }
 
-            // DIFF_SELECT: Select ≠ entry baseline aborts only the same-select burst (4.7 untouched).
+            // END_TRIGGER = DIFF_BUTTON: non-empty non-validation Select ≠ non-empty baseline → Press-different (State only).
+            // IGNORE_VALIDATION_SELECT / SAME_STAYS / EMPTY_BASELINE / empty Select stay Press-same.
             if (this.pressSameLatchedByCycle.Contains(key)
                 && this.baselineSelectByCycle.TryGetValue(key, out string baseline)
                 && !string.IsNullOrEmpty(baseline)
+                && !string.IsNullOrEmpty(value)
+                && !IsValidationSelectLabel(value)
                 && !string.Equals(value, baseline, StringComparison.Ordinal))
             {
-                this.AbortPressSameSameSelectBurst(key);
+                this.EmitPressDifferent(key, originatingTime);
+                return;
             }
 
             if (!this.pendingByCycle.TryGetValue(key, out PendingCreationWindow pending))
@@ -882,6 +895,23 @@ namespace SAAC.Logigram1.Logic
             this.PressSameEmitCount++;
         }
 
+        private void EmitPressDifferent((int BatteryId, int PersonId) key, DateTime originatingTime)
+        {
+            // Leave Press-same: clear latch + both bursts / latch OT; keep baseline for 4.10; no Outcome.
+            this.pressSameLatchedByCycle.Remove(key);
+            this.pressSameLatchOtByCycle.Remove(key);
+            this.pressSameBurstByCycle.Remove(key);
+            this.pressSameSameSelectBurstByCycle.Remove(key);
+
+            this.EmitNodeFire(
+                status: $"{PressDifferentStatusPrefix} different button",
+                evidenceId: $"{PressDifferentStatusPrefix}different:button",
+                originatingTime: originatingTime,
+                batteryId: key.BatteryId,
+                personId: key.PersonId);
+            this.PressDifferentEmitCount++;
+        }
+
         private void EmitCycleIdle((int BatteryId, int PersonId) key, DateTime originatingTime)
         {
             // Cycle return: clear Battery×Person so a later Validation can re-enter.
@@ -993,7 +1023,7 @@ namespace SAAC.Logigram1.Logic
             if (!this.pressSameSameSelectBurstByCycle.TryGetValue(key, out PressSameBurst burst)
                 || burst.Aborted)
             {
-                // REARM: fresh burst after MODULE_ATTR / DIFF_SELECT / late seal (4.7 stays Aborted).
+                // REARM: fresh burst after MODULE_ATTR / late seal (4.7 stays Aborted).
                 burst = new PressSameBurst();
                 this.pressSameSameSelectBurstByCycle[key] = burst;
             }
@@ -1128,6 +1158,29 @@ namespace SAAC.Logigram1.Logic
         {
             double deltaMs = (candidate - first).TotalMilliseconds;
             return deltaMs >= 0 && deltaMs <= AlphaWindowMs;
+        }
+
+        /// <summary>
+        /// IGNORE_VALIDATION_SELECT: SelectModule payloads whose text (after optional <c>1_</c>/<c>2_</c>)
+        /// equals "Bouton de validation" (case-insensitive) do not leave Press-same.
+        /// </summary>
+        private static bool IsValidationSelectLabel(string selection)
+        {
+            if (string.IsNullOrEmpty(selection))
+            {
+                return false;
+            }
+
+            string label = selection;
+            if (label.Length >= 2
+                && (label[0] == '1' || label[0] == '2')
+                && label[1] == '_')
+            {
+                label = label.Substring(2);
+            }
+
+            label = label.Trim();
+            return string.Equals(label, "Bouton de validation", StringComparison.OrdinalIgnoreCase);
         }
 
         private HashSet<int> GetOrCreateSeenModules(int batteryId)

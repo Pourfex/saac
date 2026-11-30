@@ -20,14 +20,15 @@ namespace SAAC.Visualizations
 
     /// <summary>
     /// Canvas Logigram graph at the playhead for one Battery under view: Gamma 1→2→3→C plus
-    /// AlphaBeta Idle / Entry / Gazed / Not-gazed / Press-same on the same panel (EXTEND_GRAPH).
+    /// AlphaBeta Idle / Entry / Gazed / Not-gazed / Press-same / Press-different on the same panel (EXTEND_GRAPH).
     /// ONE_PANEL_TWO_SKELETONS: stacked person-1 (yellow) and person-2 (orange) skeletons.
     /// Primary bind is <see cref="LogigramState"/>; <see cref="LogigramOutcome"/> is a paired cursor value
     /// (auto-subscribed from the same partition when present) that lights terminal C for Gamma only
     /// when Outcome.BatteryId matches <see cref="BatteryId"/> and Outcome.PersonId matches the row.
     /// CURSOR_ONLY / PARSE_STATUS — never invents regulation or accumulates prior nodes.
     /// AB_LABEL prefixes <c>ab-idle:</c> / <c>ab-entry:</c> / <c>ab-gazed:</c> / <c>ab-not-gazed:</c> /
-    /// <c>ab-press-same:</c> do not collide with Gamma <c>node-N:</c>. Idle unlights when entry State is current at the playhead.
+    /// <c>ab-press-same:</c> / <c>ab-press-different:</c> do not collide with Gamma <c>node-N:</c>.
+    /// Idle unlights when entry State is current at the playhead.
     /// </summary>
     [VisualizationObject("Logigram Graph")]
     [VisualizationPanelType(VisualizationPanelType.Canvas)]
@@ -66,6 +67,9 @@ namespace SAAC.Visualizations
         /// <summary>AlphaBeta Press-same skeleton label.</summary>
         public const string AlphaBetaPressSameLabel = "Press-same";
 
+        /// <summary>AlphaBeta Press-different skeleton label.</summary>
+        public const string AlphaBetaPressDifferentLabel = "Press-different";
+
         /// <summary>Status prefix for Idle (AB_LABEL).</summary>
         public const string AlphaBetaIdleStatusPrefix = "ab-idle:";
 
@@ -80,6 +84,9 @@ namespace SAAC.Visualizations
 
         /// <summary>Status prefix for Press-same (AB_LABEL).</summary>
         public const string AlphaBetaPressSameStatusPrefix = "ab-press-same:";
+
+        /// <summary>Status prefix for Press-different (AB_LABEL).</summary>
+        public const string AlphaBetaPressDifferentStatusPrefix = "ab-press-different:";
 
         /// <summary>Person 1 highlight fill (yellow).</summary>
         public const string Person1HighlightColor = "#FFCC00";
@@ -189,6 +196,12 @@ namespace SAAC.Visualizations
         public bool IsPerson1PressSameHighlighted => IsAlphaBetaNodeHighlighted(
             AlphaBetaPressSameStatusPrefix, this.heldStatePerson1, this.batteryId, personId: 1);
 
+        /// <summary>Gets a value indicating whether person-1 Press-different is highlighted.</summary>
+        [Browsable(false)]
+        [IgnoreDataMember]
+        public bool IsPerson1PressDifferentHighlighted => IsAlphaBetaNodeHighlighted(
+            AlphaBetaPressDifferentStatusPrefix, this.heldStatePerson1, this.batteryId, personId: 1);
+
         /// <summary>Gets a value indicating whether person-1 node 1 is highlighted.</summary>
         [Browsable(false)]
         [IgnoreDataMember]
@@ -241,6 +254,12 @@ namespace SAAC.Visualizations
         [IgnoreDataMember]
         public bool IsPerson2PressSameHighlighted => IsAlphaBetaNodeHighlighted(
             AlphaBetaPressSameStatusPrefix, this.heldStatePerson2, this.batteryId, personId: 2);
+
+        /// <summary>Gets a value indicating whether person-2 Press-different is highlighted.</summary>
+        [Browsable(false)]
+        [IgnoreDataMember]
+        public bool IsPerson2PressDifferentHighlighted => IsAlphaBetaNodeHighlighted(
+            AlphaBetaPressDifferentStatusPrefix, this.heldStatePerson2, this.batteryId, personId: 2);
 
         /// <summary>Gets a value indicating whether person-2 node 1 is highlighted.</summary>
         [Browsable(false)]
@@ -622,6 +641,7 @@ namespace SAAC.Visualizations
             this.RaisePropertyChanged(nameof(this.IsPerson1GazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1NotGazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1PressSameHighlighted));
+            this.RaisePropertyChanged(nameof(this.IsPerson1PressDifferentHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1Node1Highlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1Node2Highlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson1Node3Highlighted));
@@ -631,6 +651,7 @@ namespace SAAC.Visualizations
             this.RaisePropertyChanged(nameof(this.IsPerson2GazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2NotGazedHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2PressSameHighlighted));
+            this.RaisePropertyChanged(nameof(this.IsPerson2PressDifferentHighlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2Node1Highlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2Node2Highlighted));
             this.RaisePropertyChanged(nameof(this.IsPerson2Node3Highlighted));

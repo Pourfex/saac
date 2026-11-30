@@ -234,11 +234,13 @@ namespace Visualizations.Tests
             Assert.AreEqual("Gazed", LogigramGraphVisualizationObject.AlphaBetaGazedLabel);
             Assert.AreEqual("Not-gazed", LogigramGraphVisualizationObject.AlphaBetaNotGazedLabel);
             Assert.AreEqual("Press-same", LogigramGraphVisualizationObject.AlphaBetaPressSameLabel);
+            Assert.AreEqual("Press-different", LogigramGraphVisualizationObject.AlphaBetaPressDifferentLabel);
             Assert.AreEqual("ab-idle:", LogigramGraphVisualizationObject.AlphaBetaIdleStatusPrefix);
             Assert.AreEqual("ab-entry:", LogigramGraphVisualizationObject.AlphaBetaEntryStatusPrefix);
             Assert.AreEqual("ab-gazed:", LogigramGraphVisualizationObject.AlphaBetaGazedStatusPrefix);
             Assert.AreEqual("ab-not-gazed:", LogigramGraphVisualizationObject.AlphaBetaNotGazedStatusPrefix);
             Assert.AreEqual("ab-press-same:", LogigramGraphVisualizationObject.AlphaBetaPressSameStatusPrefix);
+            Assert.AreEqual("ab-press-different:", LogigramGraphVisualizationObject.AlphaBetaPressDifferentStatusPrefix);
 
             string csprojDir = Path.GetDirectoryName(FindVisualizationsCsproj());
             Assert.IsNotNull(csprojDir);
@@ -253,16 +255,19 @@ namespace Visualizations.Tests
             StringAssert.Contains(xaml, "IsPerson1GazedHighlighted");
             StringAssert.Contains(xaml, "IsPerson1NotGazedHighlighted");
             StringAssert.Contains(xaml, "IsPerson1PressSameHighlighted");
+            StringAssert.Contains(xaml, "IsPerson1PressDifferentHighlighted");
             StringAssert.Contains(xaml, "IsPerson2IdleHighlighted");
             StringAssert.Contains(xaml, "IsPerson2EntryHighlighted");
             StringAssert.Contains(xaml, "IsPerson2GazedHighlighted");
             StringAssert.Contains(xaml, "IsPerson2NotGazedHighlighted");
             StringAssert.Contains(xaml, "IsPerson2PressSameHighlighted");
+            StringAssert.Contains(xaml, "IsPerson2PressDifferentHighlighted");
             StringAssert.Contains(xaml, "Text=\"Idle\"");
             StringAssert.Contains(xaml, "Text=\"Entry\"");
             StringAssert.Contains(xaml, "Text=\"Gazed\"");
             StringAssert.Contains(xaml, "Text=\"Not-gazed\"");
             StringAssert.Contains(xaml, "Text=\"Press-same\"");
+            StringAssert.Contains(xaml, "Text=\"Press-different\"");
             StringAssert.Contains(xaml, "IsPerson1Node1Highlighted");
         }
 
@@ -313,6 +318,12 @@ namespace Visualizations.Tests
                     idle,
                     underView,
                     personId: 1));
+            Assert.IsFalse(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaPressDifferentStatusPrefix,
+                    idle,
+                    underView,
+                    personId: 1));
             Assert.IsFalse(LogigramGraphVisualizationObject.IsPathNodeHighlighted(1, idle, underView, personId: 1));
             Assert.IsFalse(
                 LogigramGraphVisualizationObject.TryParseAlphaBetaPrefix("node-1: hit", "ab-idle:"));
@@ -336,6 +347,12 @@ namespace Visualizations.Tests
                     personId: 1));
             Assert.IsFalse(
                 LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaPressDifferentStatusPrefix,
+                    pressSame,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
                     LogigramGraphVisualizationObject.AlphaBetaGazedStatusPrefix,
                     pressSame,
                     underView,
@@ -347,6 +364,37 @@ namespace Visualizations.Tests
                     underView,
                     personId: 1));
             Assert.IsFalse(LogigramGraphVisualizationObject.IsPathNodeHighlighted(1, pressSame, underView, personId: 1));
+        }
+
+        [TestMethod]
+        public void LogigramGraph_AbPressDifferent_HighlightsPressDifferent()
+        {
+            const int underView = 5;
+            var pressDifferent = new LogigramState
+            {
+                Status = "ab-press-different: different button",
+                BatteryId = 5,
+                PersonId = 1,
+            };
+            Assert.IsTrue(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaPressDifferentStatusPrefix,
+                    pressDifferent,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaPressSameStatusPrefix,
+                    pressDifferent,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(
+                LogigramGraphVisualizationObject.IsAlphaBetaNodeHighlighted(
+                    LogigramGraphVisualizationObject.AlphaBetaIdleStatusPrefix,
+                    pressDifferent,
+                    underView,
+                    personId: 1));
+            Assert.IsFalse(LogigramGraphVisualizationObject.IsPathNodeHighlighted(1, pressDifferent, underView, personId: 1));
         }
 
         [TestMethod]
@@ -593,10 +641,12 @@ namespace Visualizations.Tests
             Assert.IsFalse(visualization.IsPerson1GazedHighlighted);
             Assert.IsFalse(visualization.IsPerson1NotGazedHighlighted);
             Assert.IsFalse(visualization.IsPerson1PressSameHighlighted);
+            Assert.IsFalse(visualization.IsPerson1PressDifferentHighlighted);
             Assert.IsFalse(visualization.IsPerson2IdleHighlighted);
             Assert.IsFalse(visualization.IsPerson2GazedHighlighted);
             Assert.IsFalse(visualization.IsPerson2NotGazedHighlighted);
             Assert.IsFalse(visualization.IsPerson2PressSameHighlighted);
+            Assert.IsFalse(visualization.IsPerson2PressDifferentHighlighted);
         }
 
         [TestMethod]
@@ -707,9 +757,11 @@ namespace Visualizations.Tests
             Assert.IsFalse(visualization.IsPerson1GazedHighlighted);
             Assert.IsFalse(visualization.IsPerson1NotGazedHighlighted);
             Assert.IsFalse(visualization.IsPerson1PressSameHighlighted);
+            Assert.IsFalse(visualization.IsPerson1PressDifferentHighlighted);
             Assert.IsFalse(visualization.IsPerson2GazedHighlighted);
             Assert.IsFalse(visualization.IsPerson2NotGazedHighlighted);
             Assert.IsFalse(visualization.IsPerson2PressSameHighlighted);
+            Assert.IsFalse(visualization.IsPerson2PressDifferentHighlighted);
             Assert.IsFalse(visualization.IsPerson1Node1Highlighted);
             Assert.IsFalse(visualization.IsPerson1Node2Highlighted);
             Assert.IsFalse(visualization.IsPerson1Node3Highlighted);
@@ -743,9 +795,40 @@ namespace Visualizations.Tests
 
             Assert.IsTrue(visualization.IsPerson1PressSameHighlighted);
             Assert.IsTrue(visualization.IsPerson2PressSameHighlighted);
+            Assert.IsFalse(visualization.IsPerson1PressDifferentHighlighted);
+            Assert.IsFalse(visualization.IsPerson2PressDifferentHighlighted);
             Assert.IsFalse(visualization.IsPerson1GazedHighlighted);
             Assert.IsFalse(visualization.IsPerson1IdleHighlighted);
             Assert.IsFalse(visualization.IsPerson2GazedHighlighted);
+            Assert.IsFalse(visualization.IsPerson2IdleHighlighted);
+        }
+
+        [TestMethod]
+        public void LogigramGraph_SetCurrentValue_AbPressDifferent_HighlightsPressDifferentInstanceProperties()
+        {
+            var visualization = new LogigramGraphVisualizationObject { BatteryId = 9 };
+            DateTime now = DateTime.UtcNow;
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "ab-press-different: different button", BatteryId = 9, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "ab-press-different: different button", BatteryId = 9, PersonId = 2 },
+                    now,
+                    now,
+                    0,
+                    0));
+
+            Assert.IsTrue(visualization.IsPerson1PressDifferentHighlighted);
+            Assert.IsTrue(visualization.IsPerson2PressDifferentHighlighted);
+            Assert.IsFalse(visualization.IsPerson1PressSameHighlighted);
+            Assert.IsFalse(visualization.IsPerson2PressSameHighlighted);
+            Assert.IsFalse(visualization.IsPerson1IdleHighlighted);
             Assert.IsFalse(visualization.IsPerson2IdleHighlighted);
         }
 
