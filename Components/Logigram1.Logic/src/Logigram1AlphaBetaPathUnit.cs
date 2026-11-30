@@ -24,7 +24,9 @@ namespace SAAC.Logigram1.Logic
     /// the pair detector). A non-validation SelectModule ≠ entry baseline leaves Press-same into
     /// Press-different (<c>ab-press-different:</c>, State only on enter). While Press-different is
     /// latched, a later non-validation SelectModule ≠ baseline posts Beta via the writer then
-    /// cycle Idle. The designated writer remains the sole Outcome producer.
+    /// cycle Idle; else a same-side Porte false → Idle, Porte true → re-post <c>ab-entry:</c> and
+    /// re-arm the gaze window (baseline kept; already-open door at enter does not auto-loop).
+    /// The designated writer remains the sole Outcome producer.
     /// Independent of <see cref="Logigram1GammaPathUnit"/>.
     /// </summary>
     public class Logigram1AlphaBetaPathUnit
@@ -47,7 +49,7 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Status prefix for Press-same (door open after Gazed or Not-gazed).</summary>
         public const string PressSameStatusPrefix = "ab-press-same:";
 
-        /// <summary>Status prefix for Press-different (DIFF_BUTTON exit from Press-same; holding until Beta or 4.11).</summary>
+        /// <summary>Status prefix for Press-different (DIFF_BUTTON exit from Press-same; holding until Beta or door Idle/gaze loop).</summary>
         public const string PressDifferentStatusPrefix = "ab-press-different:";
 
         /// <summary>
@@ -128,7 +130,7 @@ namespace SAAC.Logigram1.Logic
         // Latched on ab-press-same: until Alpha (Idle reset) or DIFF_BUTTON → Press-different (E4.4–E4.6).
         private readonly HashSet<(int BatteryId, int PersonId)> pressSameLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
-        // Latched on ab-press-different: until Beta (Idle reset) or 4.11 door/gaze loop.
+        // Latched on ab-press-different: until Beta (Idle), door close → Idle, or door open → gaze re-arm.
         private readonly HashSet<(int BatteryId, int PersonId)> pressDifferentLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
         private readonly Dictionary<(int BatteryId, int PersonId), DateTime> pressSameLatchOtByCycle =
@@ -440,12 +442,15 @@ namespace SAAC.Logigram1.Logic
                 return;
             }
 
-            // Always refresh side-keyed latest open/closed (DOOR_TRIGGER = LATEST_AT_NODE).
+            // Always refresh side-keyed latest open/closed (DOOR_TRIGGER = LATEST_AT_NODE for Gazed/Not-gazed).
             this.doorOpenBySide[side.Value] = door.Item1;
 
             // Gazed (E4.3a) and Not-gazed (E4.3b) door exits — distinct latches, same Idle / Press-same routes.
             this.RouteLatchedDoorExits(this.gazedLatchedByCycle, side.Value, originatingTime);
             this.RouteLatchedDoorExits(this.notGazedLatchedByCycle, side.Value, originatingTime);
+
+            // Press-different (E4.8): DOOR_EDGE_WHILE_PD only — react to this OnDoor, never auto-loop at enter.
+            this.RoutePressDifferentDoorExits(side.Value, door.Item1, originatingTime);
         }
 
         private void RouteLatchedDoorExits(
@@ -466,6 +471,58 @@ namespace SAAC.Logigram1.Logic
             {
                 this.TryRoutePostGazeDoorExit(latch, key, originatingTime);
             }
+        }
+
+        /// <summary>
+        /// While Press-different latched: same-side Porte false → Idle; Porte true → clear PD latch,
+        /// keep baseline/entered, re-post <c>ab-entry:</c>, re-arm gaze (no Press-same, no Outcome).
+        /// </summary>
+        private void RoutePressDifferentDoorExits(int side, bool doorOpen, DateTime originatingTime)
+        {
+            var latchedKeys = new List<(int BatteryId, int PersonId)>();
+            foreach ((int BatteryId, int PersonId) key in this.pressDifferentLatchedByCycle)
+            {
+                if (key.PersonId == side)
+                {
+                    latchedKeys.Add(key);
+                }
+            }
+
+            foreach ((int BatteryId, int PersonId) key in latchedKeys)
+            {
+                this.TryRoutePressDifferentDoorExit(key, doorOpen, originatingTime);
+            }
+        }
+
+        private void TryRoutePressDifferentDoorExit(
+            (int BatteryId, int PersonId) key,
+            bool doorOpen,
+            DateTime originatingTime)
+        {
+            if (!this.pressDifferentLatchedByCycle.Contains(key))
+            {
+                return;
+            }
+
+            if (!doorOpen)
+            {
+                this.EmitCycleIdle(key, originatingTime);
+                return;
+            }
+
+            // RE_ENTRY + REARM_GAZE: clear PD so DiffSelect during the new window cannot Beta;
+            // keep enteredByCycle + baselineSelectByCycle so a later Press-same→PD cycle can continue.
+            this.pressDifferentLatchedByCycle.Remove(key);
+
+            this.EmitNodeFire(
+                status: $"{EntryStatusPrefix} door open loop",
+                evidenceId: $"{EntryStatusPrefix}door:open-loop",
+                originatingTime: originatingTime,
+                batteryId: key.BatteryId,
+                personId: key.PersonId);
+            this.EntryEmitCount++;
+
+            this.ArmGazeWindow(key, originatingTime);
         }
 
         private void OnGazeHeadOrientation(Tuple<Vector3, Vector3> gaze, string topicName, DateTime originatingTime)
@@ -825,12 +882,17 @@ namespace SAAC.Logigram1.Logic
                 personId: pending.PersonId);
             this.EntryEmitCount++;
 
+            this.ArmGazeWindow(key, emitTime);
+        }
+
+        private void ArmGazeWindow((int BatteryId, int PersonId) key, DateTime windowStart)
+        {
             this.gazeByCycle[key] = new PendingGazeWindow
             {
-                BatteryId = pending.BatteryId,
-                PersonId = pending.PersonId,
-                WindowStart = emitTime,
-                Deadline = emitTime.AddMilliseconds(GazeWindowMs),
+                BatteryId = key.BatteryId,
+                PersonId = key.PersonId,
+                WindowStart = windowStart,
+                Deadline = windowStart.AddMilliseconds(GazeWindowMs),
             };
         }
 

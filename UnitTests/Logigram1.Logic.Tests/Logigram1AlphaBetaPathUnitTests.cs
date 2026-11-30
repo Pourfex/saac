@@ -16,8 +16,8 @@ namespace Logigram1.Logic.Tests
 
     /// <summary>
     /// I/O matrix for <see cref="Logigram1AlphaBetaPathUnit"/> Idle, entry, gaze, post-gaze door exits,
-    /// Press-same Validation×3 / same-select → Alpha, Press-same → Press-different, and
-    /// Press-different → Beta (stories 4.3–4.10).
+    /// Press-same Validation×3 / same-select → Alpha, Press-same → Press-different,
+    /// Press-different → Beta, and Press-different no-Beta door → Idle or gaze re-arm (stories 4.3–4.11).
     /// </summary>
     [TestClass]
     [DoNotParallelize]
@@ -3480,6 +3480,395 @@ namespace Logigram1.Logic.Tests
                 Assert.AreEqual("1_Moto6V", unit.TryGetBaselineSelectModule(107, personId: 1));
             }
 
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_SameSideDoorClosed_EmitsAbIdle_ClearsCycle()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (110, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime doorClosed = enterPd.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_SameSideDoorClosed_EmitsAbIdle_ClearsCycle)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), doorClosed));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(1, unit.EntryEmitCount, "Door close must Idle, not re-entry.");
+                Assert.IsNull(unit.TryGetBaselineSelectModule(110, personId: 1), "Idle clears PD latch + baseline.");
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-different:", StringComparison.Ordinal)
+                && s.BatteryId == 110
+                && s.PersonId == 1));
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)
+                && s.BatteryId == 110
+                && s.PersonId == 1));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_SameSideDoorOpen_ReArmsGaze_ThenGazedContinues()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (111, start, start.AddSeconds(60)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime doorOpenAgain = enterPd.AddMilliseconds(400);
+            DateTime gazeA = doorOpenAgain.AddMilliseconds(100);
+            DateTime gazeB = doorOpenAgain.AddMilliseconds(100 + Logigram1AlphaBetaPathUnit.GazeDwellMs);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_SameSideDoorOpen_ReArmsGaze_ThenGazedContinues)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpenAgain));
+                events.Add((GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), gazeA));
+                events.Add((GazeHead("1-GazeHeadOrientation", origin: new Vector3(0, 0, 0), eulerLookingPlusZ: true), gazeB));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(2, unit.EntryEmitCount, "Door open while PD must re-post ab-entry:.");
+                Assert.AreEqual(2, unit.GazedEmitCount, "Re-armed window must allow Gazed.");
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                // PD open branch itself must not EmitPressSame; Gazed with door still open then routes Press-same (4.5).
+                Assert.AreEqual(2, unit.PressSameEmitCount, "First ReachPressSame + post-Gazed door-open after re-arm.");
+                Assert.AreEqual("2_Moto6V", unit.TryGetBaselineSelectModule(111, personId: 1), "Baseline kept across open loop.");
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-entry:", StringComparison.Ordinal)
+                && s.BatteryId == 111
+                && s.PersonId == 1));
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-gazed:", StringComparison.Ordinal)
+                && s.BatteryId == 111
+                && s.PersonId == 1));
+            // Second ab-entry after PD (loop), not only the first entry.
+            int entryStates = states.FindAll(s =>
+                s.PersonId == 1
+                && s.BatteryId == 111
+                && s.Status != null
+                && s.Status.StartsWith("ab-entry:", StringComparison.Ordinal)).Count;
+            Assert.AreEqual(2, entryStates);
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_SameSideDoorOpen_ReArmsGaze_ThenNotGazedContinues()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (112, start, start.AddSeconds(60)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime doorOpenAgain = enterPd.AddMilliseconds(400);
+            DateTime pastGaze = doorOpenAgain.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_SameSideDoorOpen_ReArmsGaze_ThenNotGazedContinues)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpenAgain));
+                // Pacemaker past re-armed deadline without dwell → Not-gazed (door already open → Press-same).
+                events.Add((ObjectBound(
+                    Logigram1AlphaBetaPathUnit.Generateur1Label,
+                    new Vector3(0, 0, 2),
+                    new Vector3(1, 1, 1)), pastGaze));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(2, unit.EntryEmitCount);
+                Assert.AreEqual(1, unit.NotGazedEmitCount);
+                Assert.AreEqual(1, unit.GazedEmitCount, "First cycle Gazed only; re-arm ends Not-gazed.");
+                Assert.AreEqual(2, unit.PressSameEmitCount, "Not-gazed with door open → Press-same again.");
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("2_Moto6V", unit.TryGetBaselineSelectModule(112, personId: 1));
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-not-gazed:", StringComparison.Ordinal)
+                && s.BatteryId == 112
+                && s.PersonId == 1));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_AlreadyOpenAtEnter_NoAutoLoop_StaysPressDifferent()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (113, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            // Time passes with door already open in cache; no new Porte → stay PD, then DiffSelect still Betas.
+            DateTime laterTick = enterPd.AddMilliseconds(Logigram1AlphaBetaPathUnit.GazeWindowMs + 500);
+            DateTime betaSelect = laterTick.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_AlreadyOpenAtEnter_NoAutoLoop_StaysPressDifferent)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((ObjectBound(
+                    Logigram1AlphaBetaPathUnit.Generateur1Label,
+                    new Vector3(0, 0, 2),
+                    new Vector3(1, 1, 1)), laterTick));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto12V"), betaSelect));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(1, unit.EntryEmitCount, "Already-open door at PD enter must not auto re-entry.");
+                Assert.AreEqual(1, unit.BetaDecisionEmitCount, "Latch must survive already-open hold so later Diff can Beta.");
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.AreEqual(1, unit.PressSameEmitCount);
+                Assert.IsNull(unit.TryGetBaselineSelectModule(113, personId: 1), "Beta Idle clears the cycle.");
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-different:", StringComparison.Ordinal)
+                && s.BatteryId == 113
+                && s.PersonId == 1));
+            Assert.AreEqual(1, states.FindAll(s =>
+                s.PersonId == 1
+                && s.BatteryId == 113
+                && s.Status != null
+                && s.Status.StartsWith("ab-entry:", StringComparison.Ordinal)).Count);
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Beta, outcomes[0].Regulation);
+            Assert.AreEqual(113, outcomes[0].BatteryId);
+            Assert.AreEqual(1, outcomes[0].PersonId);
+        }
+
+        [TestMethod]
+        public void PressDifferent_DiffSelectBeforeDoor_BetaStillWins()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (114, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime betaSelect = enterPd.AddMilliseconds(300);
+            DateTime doorClosedTooLate = betaSelect.AddMilliseconds(400);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_DiffSelectBeforeDoor_BetaStillWins)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto12V"), betaSelect));
+                events.Add((new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(false, default)), doorClosedTooLate));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(1, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount, "Beta Idle only; late door must not double-Idle.");
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.IsNull(unit.TryGetBaselineSelectModule(114, personId: 1));
+            }
+
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Beta, outcomes[0].Regulation);
+        }
+
+        [TestMethod]
+        public void PressDifferent_OtherPersonDoor_NoCrossTalkIdleOrReArm()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (115, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "1_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime otherDoorClosed = enterPd.AddMilliseconds(300);
+            DateTime otherDoorOpen = otherDoorClosed.AddMilliseconds(300);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_OtherPersonDoor_NoCrossTalkIdleOrReArm)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "1_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("Porte2 ouverture", new ValueTuple<bool, Vector3>(false, default)), otherDoorClosed));
+                events.Add((new AlphaBetaPathTopicEvent("Porte2 ouverture", new ValueTuple<bool, Vector3>(true, default)), otherDoorOpen));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual(1, unit.EntryEmitCount, "Other-side Porte must not re-arm gaze.");
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual("1_Moto6V", unit.TryGetBaselineSelectModule(115, personId: 1));
+            }
+
+            Assert.IsTrue(states.Exists(s =>
+                s.Status != null
+                && s.Status.StartsWith("ab-press-different:", StringComparison.Ordinal)
+                && s.PersonId == 1));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_DoorOpenLoop_DiffSelectDuringGaze_NoBetaUntilLaterPd()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (116, start, start.AddSeconds(60)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime doorOpenAgain = enterPd.AddMilliseconds(400);
+            DateTime midGazeDiff = doorOpenAgain.AddMilliseconds(500);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_DoorOpenLoop_DiffSelectDuringGaze_NoBetaUntilLaterPd)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpenAgain));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Moto12V"), midGazeDiff));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(2, unit.EntryEmitCount);
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount, "PD latch cleared on open loop; Diff during gaze must not Beta.");
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("2_Moto6V", unit.TryGetBaselineSelectModule(116, personId: 1));
+            }
+
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressDifferent_DoorOpenLoop_ValidationWhileReArmed_DoesNotStartNewEntry()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (117, start, start.AddSeconds(60)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "2_Moto6V",
+                out DateTime pressSame);
+            DateTime enterPd = pressSame.AddMilliseconds(500);
+            DateTime doorOpenAgain = enterPd.AddMilliseconds(400);
+            DateTime midGazeValidation = doorOpenAgain.AddMilliseconds(500);
+            // Past EntryNoCreateMs after Validation — would emit a third ab-entry if enteredByCycle were dropped.
+            DateTime pastEntryWait = midGazeValidation.AddMilliseconds(Logigram1AlphaBetaPathUnit.EntryNoCreateMs + 1);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressDifferent_DoorOpenLoop_ValidationWhileReArmed_DoesNotStartNewEntry)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "2_Voiture12V"), enterPd));
+                events.Add((new AlphaBetaPathTopicEvent("Porte1 ouverture", new ValueTuple<bool, Vector3>(true, default)), doorOpenAgain));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), midGazeValidation));
+                events.Add((ObjectBound(
+                    Logigram1AlphaBetaPathUnit.Generateur1Label,
+                    new Vector3(0, 0, 2),
+                    new Vector3(1, 1, 1)), pastEntryWait));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressDifferentEmitCount);
+                Assert.AreEqual(2, unit.EntryEmitCount, "enteredByCycle must block a new entry after open-loop re-arm.");
+                Assert.AreEqual(0, unit.BetaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("2_Moto6V", unit.TryGetBaselineSelectModule(117, personId: 1), "Baseline kept across open loop.");
+            }
+
+            Assert.AreEqual(2, states.FindAll(s =>
+                s.PersonId == 1
+                && s.BatteryId == 117
+                && s.Status != null
+                && s.Status.StartsWith("ab-entry:", StringComparison.Ordinal)).Count);
             Assert.AreEqual(0, outcomes.Count);
         }
 
