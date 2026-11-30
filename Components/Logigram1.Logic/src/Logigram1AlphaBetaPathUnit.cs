@@ -17,6 +17,7 @@ namespace SAAC.Logigram1.Logic
     /// Idle prime + entry (Validation → wait <see cref="EntryNoCreateMs"/>; no new Module → <c>ab-entry:</c>)
     /// then a <see cref="GazeWindowMs"/> gaze window: cumulative same-side sphere-raycast dwell
     /// ≥ <see cref="GazeDwellMs"/> → <c>ab-gazed:</c>; else at window end → <c>ab-not-gazed:</c>.
+    /// From Gazed only: same-side door closed → cycle Idle (<c>ab-idle:</c>); door open → Press-same (<c>ab-press-same:</c>).
     /// Independent of <see cref="Logigram1GammaPathUnit"/>.
     /// </summary>
     public class Logigram1AlphaBetaPathUnit
@@ -36,6 +37,8 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Status prefix for Not-gazed.</summary>
         public const string NotGazedStatusPrefix = "ab-not-gazed:";
 
+        /// <summary>Status prefix for Press-same (door open after Gazed).</summary>
+        public const string PressSameStatusPrefix = "ab-press-same:";
         /// <summary>
         /// Spike evidence only (story 4.2 Notes): max observed Validation→new-Module-status OT on Casper5.
         /// Not used by the entry FSM — see <see cref="EntryNoCreateMs"/>.
@@ -99,6 +102,11 @@ namespace SAAC.Logigram1.Logic
             new Dictionary<(int BatteryId, int PersonId), (string, DateTime)>();
         private readonly Dictionary<(int BatteryId, int PersonId), PendingGazeWindow> gazeByCycle =
             new Dictionary<(int BatteryId, int PersonId), PendingGazeWindow>();
+        // Latched after ab-gazed: until same-side door routes to Idle or Press-same (E4.3a).
+        private readonly HashSet<(int BatteryId, int PersonId)> gazedLatchedByCycle =
+            new HashSet<(int BatteryId, int PersonId)>();
+        // DOOR_TRIGGER = LATEST_AT_GAZED: side-keyed latest Porte open/closed (Item1).
+        private readonly Dictionary<int, bool> doorOpenBySide = new Dictionary<int, bool>();
         private readonly Dictionary<string, (Vector3 Center, Vector3 Size)> objectBoundsByName =
             new Dictionary<string, (Vector3, Vector3)>(StringComparer.Ordinal);
 
@@ -106,7 +114,6 @@ namespace SAAC.Logigram1.Logic
         private DateTime lastStateOriginatingTime = DateTime.MinValue;
         private DateTime lastEvidenceOriginatingTime = DateTime.MinValue;
         private readonly HashSet<int> idleEmittedBatteries = new HashSet<int>();
-
         /// <summary>
         /// Initializes a new instance of the <see cref="Logigram1AlphaBetaPathUnit"/> class.
         /// </summary>
@@ -159,6 +166,8 @@ namespace SAAC.Logigram1.Logic
         /// <summary>Gets how many Not-gazed States were posted.</summary>
         public long NotGazedEmitCount { get; private set; }
 
+        /// <summary>Gets how many Press-same States were posted.</summary>
+        public long PressSameEmitCount { get; private set; }
         /// <summary>
         /// Adds a receiver that primes Idle State emission once (Analysis sibling runner).
         /// Call before the pipeline runs.
@@ -281,11 +290,25 @@ namespace SAAC.Logigram1.Logic
             return null;
         }
 
+        private static int? TryParseDoorSide(string topicName)
+        {
+            if (string.Equals(topicName, "Porte1 ouverture", StringComparison.Ordinal))
+            {
+                return 1;
+            }
+
+            if (string.Equals(topicName, "Porte2 ouverture", StringComparison.Ordinal))
+            {
+                return 2;
+            }
+
+            return null;
+        }
+
         private static string GenerateurLabelForPerson(int personId)
         {
             return personId == 1 ? Generateur1Label : Generateur2Label;
         }
-
         private void OnTopicEvent(AlphaBetaPathTopicEvent topicEvent, DateTime originatingTime)
         {
             this.TopicHitCount++;
@@ -312,9 +335,8 @@ namespace SAAC.Logigram1.Logic
 
                 case "Porte1 ouverture":
                 case "Porte2 ouverture":
-                    // Streamed; door exits land in later stories.
+                    this.OnDoor((ValueTuple<bool, Vector3>)payload, topicName, originatingTime);
                     return;
-
                 case "M1-SelectModule":
                 case "M2-SelectModule":
                     this.OnSelectModule((string)payload, topicName, originatingTime);
@@ -351,6 +373,32 @@ namespace SAAC.Logigram1.Logic
             this.objectBoundsByName[name] = (bound.Item2, bound.Item3);
         }
 
+        private void OnDoor(ValueTuple<bool, Vector3> door, string topicName, DateTime originatingTime)
+        {
+            int? side = TryParseDoorSide(topicName);
+            if (!side.HasValue)
+            {
+                return;
+            }
+
+            // Always refresh side-keyed latest open/closed (DOOR_TRIGGER = LATEST_AT_GAZED).
+            this.doorOpenBySide[side.Value] = door.Item1;
+
+            // Gazed exits only (E4.3a). Not-gazed door exits stay stubbed for story 4.6.
+            var latchedKeys = new List<(int BatteryId, int PersonId)>();
+            foreach ((int BatteryId, int PersonId) key in this.gazedLatchedByCycle)
+            {
+                if (key.PersonId == side.Value)
+                {
+                    latchedKeys.Add(key);
+                }
+            }
+
+            foreach ((int BatteryId, int PersonId) key in latchedKeys)
+            {
+                this.TryRouteGazedDoorExit(key, originatingTime);
+            }
+        }
         private void OnGazeHeadOrientation(Tuple<Vector3, Vector3> gaze, string topicName, DateTime originatingTime)
         {
             int? side = TryParseGazeSide(topicName);
@@ -667,6 +715,10 @@ namespace SAAC.Logigram1.Logic
                 batteryId: window.BatteryId,
                 personId: window.PersonId);
             this.GazedEmitCount++;
+
+            // Latch Gazed; if same-side door already known, route Idle / Press-same at this OT.
+            this.gazedLatchedByCycle.Add(key);
+            this.TryRouteGazedDoorExit(key, originatingTime);
         }
 
         private void EmitNotGazed(PendingGazeWindow window, DateTime originatingTime)
@@ -686,6 +738,62 @@ namespace SAAC.Logigram1.Logic
             this.NotGazedEmitCount++;
         }
 
+        /// <summary>
+        /// While latched on Gazed: known closed → cycle Idle; known open → Press-same; unknown → wait.
+        /// </summary>
+        private void TryRouteGazedDoorExit((int BatteryId, int PersonId) key, DateTime originatingTime)
+        {
+            if (!this.gazedLatchedByCycle.Contains(key))
+            {
+                return;
+            }
+
+            if (!this.doorOpenBySide.TryGetValue(key.PersonId, out bool doorOpen))
+            {
+                // Unknown — wait for first same-side Porte.
+                return;
+            }
+
+            this.gazedLatchedByCycle.Remove(key);
+
+            if (doorOpen)
+            {
+                this.EmitPressSame(key, originatingTime);
+            }
+            else
+            {
+                this.EmitCycleIdle(key, originatingTime);
+            }
+        }
+
+        private void EmitPressSame((int BatteryId, int PersonId) key, DateTime originatingTime)
+        {
+            // Press-same keeps the cycle entered (Alpha detectors are later stories).
+            this.EmitNodeFire(
+                status: $"{PressSameStatusPrefix} door open",
+                evidenceId: $"{PressSameStatusPrefix}door:open",
+                originatingTime: originatingTime,
+                batteryId: key.BatteryId,
+                personId: key.PersonId);
+            this.PressSameEmitCount++;
+        }
+
+        private void EmitCycleIdle((int BatteryId, int PersonId) key, DateTime originatingTime)
+        {
+            // Cycle return: clear Battery×Person so a later Validation can re-enter.
+            // Bypass once-per-battery idleEmittedBatteries prime gate — fresh per-person ab-idle:.
+            this.enteredByCycle.Remove(key);
+            this.baselineSelectByCycle.Remove(key);
+            this.gazedLatchedByCycle.Remove(key);
+
+            this.EmitNodeFire(
+                status: $"{IdleStatusPrefix} AlphaBetaPath",
+                evidenceId: $"{IdleStatusPrefix}AlphaBetaPath",
+                originatingTime: originatingTime,
+                batteryId: key.BatteryId,
+                personId: key.PersonId);
+            this.IdleEmitCount++;
+        }
         private HashSet<int> GetOrCreateSeenModules(int batteryId)
         {
             if (!this.seenModuleIdsByBattery.TryGetValue(batteryId, out HashSet<int> seen))
