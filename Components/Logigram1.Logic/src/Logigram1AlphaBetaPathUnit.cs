@@ -18,9 +18,10 @@ namespace SAAC.Logigram1.Logic
     /// then a <see cref="GazeWindowMs"/> gaze window: cumulative same-side sphere-raycast dwell
     /// ≥ <see cref="GazeDwellMs"/> → <c>ab-gazed:</c>; else at window end → <c>ab-not-gazed:</c>.
     /// From Gazed or Not-gazed: same-side door closed → cycle Idle (<c>ab-idle:</c>); door open → Press-same (<c>ab-press-same:</c>).
-    /// While Press-same, three true Validations inside <see cref="AlphaWindowMs"/> post
-    /// <see cref="LogigramRegulation.Alpha"/> via <see cref="RegulationDecisionWithBatteryOut"/>
-    /// (the designated writer remains the sole Outcome producer), then cycle Idle.
+    /// While Press-same, Alpha posts via <see cref="RegulationDecisionWithBatteryOut"/> when either
+    /// three true Validations land inside <see cref="AlphaWindowMs"/>, or three same-baseline
+    /// SelectModule+Validation pairs land inside that window (separate burst; empty baseline skips
+    /// the pair detector). The designated writer remains the sole Outcome producer; then cycle Idle.
     /// Independent of <see cref="Logigram1GammaPathUnit"/>.
     /// </summary>
     public class Logigram1AlphaBetaPathUnit
@@ -117,10 +118,15 @@ namespace SAAC.Logigram1.Logic
         // Latched after ab-not-gazed: until same-side door routes to Idle or Press-same (E4.3b).
         private readonly HashSet<(int BatteryId, int PersonId)> notGazedLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
-        // Latched on ab-press-same: until Validation×3 posts Alpha and resets the cycle (E4.4).
+        // Latched on ab-press-same: until an Alpha detector posts and resets the cycle (E4.4 / E4.5).
         private readonly HashSet<(int BatteryId, int PersonId)> pressSameLatchedByCycle =
             new HashSet<(int BatteryId, int PersonId)>();
+        private readonly Dictionary<(int BatteryId, int PersonId), DateTime> pressSameLatchOtByCycle =
+            new Dictionary<(int BatteryId, int PersonId), DateTime>();
         private readonly Dictionary<(int BatteryId, int PersonId), PressSameBurst> pressSameBurstByCycle =
+            new Dictionary<(int BatteryId, int PersonId), PressSameBurst>();
+        // Separate from Validation×3 so MODULE_ATTR abort of 4.7 can re-arm same-select counting (E4.5).
+        private readonly Dictionary<(int BatteryId, int PersonId), PressSameBurst> pressSameSameSelectBurstByCycle =
             new Dictionary<(int BatteryId, int PersonId), PressSameBurst>();
         private readonly Dictionary<(int BatteryId, int PersonId), DateTime> lastValidationOtByCycle =
             new Dictionary<(int BatteryId, int PersonId), DateTime>();
@@ -581,6 +587,16 @@ namespace SAAC.Logigram1.Logic
             if (this.IsNewModuleWithinSelectPair(batteryId, originatingTime))
             {
                 this.AbortPressSameValidationBurst(key);
+                this.AbortPressSameSameSelectBurst(key);
+            }
+
+            // DIFF_SELECT: Select ≠ entry baseline aborts only the same-select burst (4.7 untouched).
+            if (this.pressSameLatchedByCycle.Contains(key)
+                && this.baselineSelectByCycle.TryGetValue(key, out string baseline)
+                && !string.IsNullOrEmpty(baseline)
+                && !string.Equals(value, baseline, StringComparison.Ordinal))
+            {
+                this.AbortPressSameSameSelectBurst(key);
             }
 
             if (!this.pendingByCycle.TryGetValue(key, out PendingCreationWindow pending))
@@ -613,16 +629,20 @@ namespace SAAC.Logigram1.Logic
             (int BatteryId, int PersonId) key = (batteryId, personId);
             this.lastValidationOtByCycle[key] = originatingTime;
 
-            // Press-same ×3 must run before the entered-cycle drop, or counted presses never start.
+            // Press-same detectors must run before the entered-cycle drop, or counted presses never start.
             if (this.pressSameLatchedByCycle.Contains(key))
             {
                 if (this.IsNewModuleWithinSelectPair(batteryId, originatingTime))
                 {
                     this.AbortPressSameValidationBurst(key);
+                    this.AbortPressSameSameSelectBurst(key);
                 }
                 else
                 {
+                    // Validation×3 first: if both would reach 3 on this press, Idle clears the latch
+                    // before same-select runs → exactly one Alpha.
                     this.TryCountPressSameValidation(key, originatingTime);
+                    this.TryCountPressSameSameSelect(key, originatingTime);
                 }
 
                 return;
@@ -847,9 +867,11 @@ namespace SAAC.Logigram1.Logic
 
         private void EmitPressSame((int BatteryId, int PersonId) key, DateTime originatingTime)
         {
-            // Press-same keeps the cycle entered. The ×3 burst clock starts at the first counted press, not this door OT.
+            // Press-same keeps the cycle entered. Burst clocks start at the first counted press/pair, not this door OT.
             this.pressSameLatchedByCycle.Add(key);
+            this.pressSameLatchOtByCycle[key] = originatingTime;
             this.pressSameBurstByCycle[key] = new PressSameBurst();
+            this.pressSameSameSelectBurstByCycle[key] = new PressSameBurst();
 
             this.EmitNodeFire(
                 status: $"{PressSameStatusPrefix} door open",
@@ -869,7 +891,9 @@ namespace SAAC.Logigram1.Logic
             this.gazedLatchedByCycle.Remove(key);
             this.notGazedLatchedByCycle.Remove(key);
             this.pressSameLatchedByCycle.Remove(key);
+            this.pressSameLatchOtByCycle.Remove(key);
             this.pressSameBurstByCycle.Remove(key);
+            this.pressSameSameSelectBurstByCycle.Remove(key);
             this.lastValidationOtByCycle.Remove(key);
             this.lastSelectByCycle.Remove(key);
 
@@ -936,6 +960,91 @@ namespace SAAC.Logigram1.Logic
             this.EmitCycleIdle(key, regulationTime);
         }
 
+        private void TryCountPressSameSameSelect((int BatteryId, int PersonId) key, DateTime originatingTime)
+        {
+            if (!this.pressSameLatchedByCycle.Contains(key))
+            {
+                return;
+            }
+
+            // When 4.7 Validation×3 is still live it owns this press — no same-select emit/Alpha.
+            if (this.pressSameBurstByCycle.TryGetValue(key, out PressSameBurst validationBurst)
+                && !validationBurst.Aborted)
+            {
+                return;
+            }
+
+            // EMPTY_BASELINE: pair detector never counts; Validation×3 still owns empty-baseline Alpha.
+            if (!this.baselineSelectByCycle.TryGetValue(key, out string baseline)
+                || string.IsNullOrEmpty(baseline))
+            {
+                return;
+            }
+
+            if (!this.pressSameLatchOtByCycle.TryGetValue(key, out DateTime latchOt)
+                || !this.lastSelectByCycle.TryGetValue(key, out (string Selection, DateTime Time) lastSelect)
+                || lastSelect.Time < latchOt
+                || !IsWithinSelectPair(lastSelect.Time, originatingTime)
+                || !string.Equals(lastSelect.Selection ?? string.Empty, baseline, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!this.pressSameSameSelectBurstByCycle.TryGetValue(key, out PressSameBurst burst)
+                || burst.Aborted)
+            {
+                // REARM: fresh burst after MODULE_ATTR / DIFF_SELECT / late seal (4.7 stays Aborted).
+                burst = new PressSameBurst();
+                this.pressSameSameSelectBurstByCycle[key] = burst;
+            }
+
+            if (!burst.WindowStart.HasValue)
+            {
+                burst.WindowStart = originatingTime;
+                burst.Count = 1;
+            }
+            else if (IsWithinAlphaWindow(burst.WindowStart.Value, originatingTime))
+            {
+                burst.Count++;
+            }
+            else
+            {
+                burst.Aborted = true;
+                return;
+            }
+
+            // One Select satisfies at most one Validation pair.
+            this.lastSelectByCycle.Remove(key);
+
+            int n = burst.Count;
+            if (n < 1 || n > 3)
+            {
+                return;
+            }
+
+            DateTime stateTime = this.EmitNodeFire(
+                status: $"{PressSameStatusPrefix}val:{n}",
+                evidenceId: $"{PressSameStatusPrefix}val:{n}",
+                originatingTime: originatingTime,
+                batteryId: key.BatteryId,
+                personId: key.PersonId);
+
+            if (n < 3)
+            {
+                return;
+            }
+
+            DateTime regulationTime = EnsureStrictlyIncreasing(
+                stateTime > originatingTime ? stateTime : originatingTime,
+                ref this.lastRegulationOriginatingTime);
+            this.RegulationDecisionWithBatteryOut.Post(
+                (LogigramRegulation.Alpha, key.BatteryId, key.PersonId),
+                regulationTime);
+            this.AlphaDecisionEmitCount++;
+
+            this.EmitCycleIdle(key, regulationTime);
+        }
+
         private void AbortPressSameBurstsAttributedToModule(int batteryId, DateTime moduleTime)
         {
             var matched = new List<(int BatteryId, int PersonId)>();
@@ -950,6 +1059,7 @@ namespace SAAC.Logigram1.Logic
             foreach ((int BatteryId, int PersonId) key in matched)
             {
                 this.AbortPressSameValidationBurst(key);
+                this.AbortPressSameSameSelectBurst(key);
             }
         }
 
@@ -967,6 +1077,25 @@ namespace SAAC.Logigram1.Logic
             }
 
             // Stay on Press-same. Clear this person's ×3 only; the other person is a different key.
+            burst.Aborted = true;
+            burst.Count = 0;
+            burst.WindowStart = null;
+        }
+
+        private void AbortPressSameSameSelectBurst((int BatteryId, int PersonId) key)
+        {
+            if (!this.pressSameLatchedByCycle.Contains(key))
+            {
+                return;
+            }
+
+            if (!this.pressSameSameSelectBurstByCycle.TryGetValue(key, out PressSameBurst burst))
+            {
+                burst = new PressSameBurst();
+                this.pressSameSameSelectBurstByCycle[key] = burst;
+            }
+
+            // Stay on Press-same. Same-select can re-arm on the next qualifying pair (unlike 4.7).
             burst.Aborted = true;
             burst.Count = 0;
             burst.WindowStart = null;

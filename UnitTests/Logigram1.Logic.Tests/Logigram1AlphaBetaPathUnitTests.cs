@@ -2372,6 +2372,518 @@ namespace Logigram1.Logic.Tests
         }
 
         [TestMethod]
+        public void PressSame_SameSelectValidationX3_EmitsValStatesAndOneAlphaThenIdle()
+        {
+            var states = new List<LogigramState>();
+            var evidence = new List<LogigramEvidence>();
+            var outcomes = new List<LogigramOutcome>();
+            var outcomeOts = new List<DateTime>();
+            var stateTimes = new List<(string Status, int PersonId, DateTime Ot)>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (82, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            // Abort Validation×3 first so Alpha can only come from same-select.
+            DateTime abortVal = pressSame.AddMilliseconds(400);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime select2 = val1.AddMilliseconds(400);
+            DateTime val2 = select2.AddMilliseconds(100);
+            DateTime select3 = val2.AddMilliseconds(400);
+            DateTime val3 = select3.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_SameSelectValidationX3_EmitsValStatesAndOneAlphaThenIdle)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                var writer = AttachWriter(pipeline, unit, states, evidence, outcomes, stateTimes, outcomeOts);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(8201), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.PressSameEmitCount);
+                Assert.AreEqual(1, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(1, writer.OutcomeEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.IsNull(unit.TryGetBaselineSelectModule(82, personId: 1), "Alpha Idle clears the cycle.");
+            }
+
+            AssertStamped(states, evidence, "ab-press-same:val:1", batteryId: 82, personId: 1);
+            AssertStamped(states, evidence, "ab-press-same:val:2", batteryId: 82, personId: 1);
+            AssertStamped(states, evidence, "ab-press-same:val:3", batteryId: 82, personId: 1);
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Alpha, outcomes[0].Regulation);
+            Assert.AreEqual(82, outcomes[0].BatteryId);
+            Assert.AreEqual(1, outcomes[0].PersonId);
+            Assert.IsTrue(outcomeOts[0] <= stateTimes.Find(s =>
+                s.PersonId == 1
+                && s.Status != null
+                && s.Status.StartsWith("ab-idle:", StringComparison.Ordinal)).Ot);
+        }
+
+        [TestMethod]
+        public void PressSame_AfterValidationBurstModuleAbort_SameSelectX3_EmitsAlpha()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (83, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            DateTime abortVal = pressSame.AddMilliseconds(500);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime select2 = val1.AddMilliseconds(300);
+            DateTime val2 = select2.AddMilliseconds(100);
+            DateTime select3 = val2.AddMilliseconds(300);
+            DateTime val3 = select3.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_AfterValidationBurstModuleAbort_SameSelectX3_EmitsAlpha)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(8301), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+                Assert.AreEqual(1, unit.PressSameEmitCount);
+            }
+
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Alpha, outcomes[0].Regulation);
+            Assert.AreEqual(83, outcomes[0].BatteryId);
+            Assert.AreEqual(1, outcomes[0].PersonId);
+            Assert.IsTrue(states.Exists(s => s.Status == "ab-press-same:val:3" && s.PersonId == 1));
+        }
+
+        [TestMethod]
+        public void PressSame_DifferentSelectSequence_AfterValidationBurstAbort_NoAlpha()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (84, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            DateTime abortVal = pressSame.AddMilliseconds(500);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime select2 = val1.AddMilliseconds(300);
+            DateTime val2 = select2.AddMilliseconds(100);
+            DateTime select3 = val2.AddMilliseconds(300);
+            DateTime val3 = select3.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_DifferentSelectSequence_AfterValidationBurstAbort_NoAlpha)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(8401), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "12V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "12V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "12V"), select3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("6V", unit.TryGetBaselineSelectModule(84, personId: 1), "Stay on Press-same.");
+            }
+
+            Assert.IsFalse(states.Exists(s => s.Status != null && s.Status.StartsWith("ab-press-same:val:", StringComparison.Ordinal) && s.Status != "ab-press-same:val:1"));
+            // abortVal may have emitted val:1 before MODULE_ATTR; different-select pairs must not advance further.
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:2"));
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:3"));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressSame_EmptyBaseline_SameSelectPairsDoNotAlphaAfterValidationBurstAbort()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (85, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: null,
+                out DateTime pressSame);
+            DateTime abortVal = pressSame.AddMilliseconds(500);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime select2 = val1.AddMilliseconds(300);
+            DateTime val2 = select2.AddMilliseconds(100);
+            DateTime select3 = val2.AddMilliseconds(300);
+            DateTime val3 = select3.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_EmptyBaseline_SameSelectPairsDoNotAlphaAfterValidationBurstAbort)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(8501), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual(string.Empty, unit.TryGetBaselineSelectModule(85, personId: 1));
+            }
+
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:2"));
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:3"));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressSame_SameSelect_FewerThanThreePairs_EmitsValStatesWithoutAlpha()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (86, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            DateTime abortVal = pressSame.AddMilliseconds(500);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime select2 = val1.AddMilliseconds(300);
+            DateTime val2 = select2.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_SameSelect_FewerThanThreePairs_EmitsValStatesWithoutAlpha)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(8601), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("6V", unit.TryGetBaselineSelectModule(86, personId: 1));
+            }
+
+            Assert.IsTrue(states.Exists(s => s.Status == "ab-press-same:val:1" && s.PersonId == 1));
+            Assert.IsTrue(states.Exists(s => s.Status == "ab-press-same:val:2" && s.PersonId == 1));
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:3"));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressSame_SameSelect_LateThirdPair_NoAlpha()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (87, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            DateTime abortVal = pressSame.AddMilliseconds(500);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime select2 = val1.AddMilliseconds(300);
+            DateTime val2 = select2.AddMilliseconds(100);
+            DateTime select3 = val1.AddMilliseconds(Logigram1AlphaBetaPathUnit.AlphaWindowMs + 50);
+            DateTime val3 = select3.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_SameSelect_LateThirdPair_NoAlpha)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(8701), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("6V", unit.TryGetBaselineSelectModule(87, personId: 1));
+            }
+
+            Assert.IsTrue(states.Exists(s => s.Status == "ab-press-same:val:1"));
+            Assert.IsTrue(states.Exists(s => s.Status == "ab-press-same:val:2"));
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:3"));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressSame_SameSelect_SameSideModuleMidBurst_AbortsWithoutAlpha()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (88, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            // Abort Validation×3 first so only same-select can Alpha; then abort same-select mid-burst.
+            DateTime abortVal = pressSame.AddMilliseconds(400);
+            DateTime abortModule = abortVal.AddMilliseconds(200);
+            DateTime select1 = abortModule.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime midModule = val1.AddMilliseconds(200);
+            DateTime select2 = midModule.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val2 = select2.AddMilliseconds(100);
+            DateTime select3 = val2.AddMilliseconds(300);
+            DateTime val3 = select3.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_SameSelect_SameSideModuleMidBurst_AbortsWithoutAlpha)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(8801), abortModule));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((ModuleStatus(8802), midModule));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                // midModule ties via val1; aborts same-select. Later pairs re-arm — but only two pairs after
+                // midModule (val2, val3) so no Alpha. Stay Press-same.
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("6V", unit.TryGetBaselineSelectModule(88, personId: 1));
+            }
+
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:3"));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
+        public void PressSame_DiffSelectAlone_LeavesValidationX3AlphaIntact()
+        {
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (89, start, start.AddSeconds(40)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            DateTime offSelect = pressSame.AddMilliseconds(300);
+            DateTime val1 = offSelect.AddMilliseconds(400);
+            DateTime val2 = val1.AddMilliseconds(500);
+            DateTime val3 = val1.AddMilliseconds(1500);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_DiffSelectAlone_LeavesValidationX3AlphaIntact)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, null, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "12V"), offSelect));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+            }
+
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Alpha, outcomes[0].Regulation);
+            Assert.AreEqual(89, outcomes[0].BatteryId);
+            Assert.AreEqual(1, outcomes[0].PersonId);
+        }
+
+        [TestMethod]
+        public void PressSame_DiffSelectMidBurst_ResetsSameSelectOnly_ThenRearmsToAlpha()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            var outcomeOts = new List<DateTime>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (90, start, start.AddSeconds(60)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            DateTime abortVal = pressSame.AddMilliseconds(400);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime val1 = select1.AddMilliseconds(100);
+            DateTime select2 = val1.AddMilliseconds(300);
+            DateTime val2 = select2.AddMilliseconds(100);
+            DateTime offSelect = val2.AddMilliseconds(300);
+            DateTime select3 = offSelect.AddMilliseconds(300);
+            DateTime val3 = select3.AddMilliseconds(100);
+            // After mid-burst reset: three fresh baseline pairs → Alpha.
+            DateTime selectA = val3.AddMilliseconds(300);
+            DateTime valA = selectA.AddMilliseconds(100);
+            DateTime selectB = valA.AddMilliseconds(300);
+            DateTime valB = selectB.AddMilliseconds(100);
+            DateTime selectC = valB.AddMilliseconds(300);
+            DateTime valC = selectC.AddMilliseconds(100);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_DiffSelectMidBurst_ResetsSameSelectOnly_ThenRearmsToAlpha)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes, outcomeOts: outcomeOts);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(9001), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val2));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "12V"), offSelect));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), val3));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), selectA));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), valA));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), selectB));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), valB));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), selectC));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), valC));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(1, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(1, unit.IdleEmitCount);
+            }
+
+            // Without reset, Alpha would land on val3. Reset: val3 is only pair 1; Alpha needs valB (pair 3).
+            Assert.AreEqual(1, outcomes.Count);
+            Assert.AreEqual(LogigramRegulation.Alpha, outcomes[0].Regulation);
+            Assert.IsTrue(outcomeOts[0] > val3, "One pair after DIFF_SELECT must not Alpha.");
+            Assert.IsTrue(outcomeOts[0] >= valB, "Alpha only after three pairs following DIFF_SELECT reset.");
+            Assert.IsTrue(states.Exists(s => s.Status == "ab-press-same:val:3" && s.PersonId == 1));
+        }
+
+        [TestMethod]
+        public void PressSame_SameSelect_ValidationOutsideSelectPairMs_DoesNotCount()
+        {
+            var states = new List<LogigramState>();
+            var outcomes = new List<LogigramOutcome>();
+            DateTime start = UniqueStart();
+            var scopes = new List<(int, DateTime, DateTime)> { (91, start, start.AddSeconds(50)) };
+            DateTime validationTime = start.AddSeconds(2);
+            List<(AlphaBetaPathTopicEvent, DateTime)> events = ReachPressSame(
+                personId: 1,
+                validationTime,
+                baselineSelect: "6V",
+                out DateTime pressSame);
+            DateTime abortVal = pressSame.AddMilliseconds(400);
+            DateTime module = abortVal.AddMilliseconds(200);
+            DateTime select1 = module.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 100);
+            DateTime lateVal = select1.AddMilliseconds(Logigram1AlphaBetaPathUnit.SelectPairMs + 50);
+
+            using (Pipeline pipeline = Pipeline.Create(nameof(this.PressSame_SameSelect_ValidationOutsideSelectPairMs_DoesNotCount)))
+            {
+                var unit = new Logigram1AlphaBetaPathUnit(pipeline, scopes);
+                AttachWriter(pipeline, unit, states, null, outcomes);
+
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), abortVal));
+                events.Add((ModuleStatus(9101), module));
+                events.Add((new AlphaBetaPathTopicEvent("M1-SelectModule", "6V"), select1));
+                events.Add((new AlphaBetaPathTopicEvent("M1-Validation", true), lateVal));
+                Generators.Sequence(pipeline, events).PipeTo(unit.AddOrderedTopicInput());
+
+                pipeline.Run(ReplayDescriptor.ReplayAll);
+
+                Assert.AreEqual(0, unit.AlphaDecisionEmitCount);
+                Assert.AreEqual(0, unit.IdleEmitCount);
+                Assert.AreEqual("6V", unit.TryGetBaselineSelectModule(91, personId: 1));
+            }
+
+            // abortVal may have emitted val:1 before MODULE_ATTR; late Validation must not advance same-select.
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:2"));
+            Assert.IsFalse(states.Exists(s => s.Status == "ab-press-same:val:3"));
+            Assert.AreEqual(0, outcomes.Count);
+        }
+
+        [TestMethod]
         public void Gazed_ValidationsBeforeDoor_DoNotEmitAlpha()
         {
             var states = new List<LogigramState>();
