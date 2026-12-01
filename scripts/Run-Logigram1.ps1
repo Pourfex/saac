@@ -46,6 +46,11 @@ param(
     [string]$PsiStudio = 'C:\Users\alexi\Documents\Dev\psi\Sources\Tools\PsiStudio\Microsoft.Psi.PsiStudio\bin\Release\net472\Microsoft.Psi.PsiStudio.exe',
     [string]$Layout = 'Logigram',
 
+    # Optional PreTest / session override for GazeHits Server store (e.g. PreTest.054).
+    # When omitted: prefer PreTest.081 if present in the .pds, else the sole Server, else fail asking for -PreTest.
+    [Alias('Session')]
+    [string]$PreTest = '',
+
     # Signed seconds added to Logigram1.State / Logigram1.Outcome and Spike42.GazeHit OTs (video sync).
     [double]$ScrubDelaySec = 0,
 
@@ -153,7 +158,55 @@ $gazeHitsOutRoot = Join-Path (Split-Path $CasperPds -Parent) (
 $postProcessOutRoot = Join-Path (Split-Path $CasperPds -Parent) (
     [IO.Path]::GetFileNameWithoutExtension($CasperPds) + '.PostProcess')
 $videoDelayInvariant = $VideoDelaySec.ToString([cultureinfo]::InvariantCulture)
-$casperServerPath = Join-Path (Split-Path $CasperPds -Parent) 'PreTest.081'
+
+function Resolve-CasperServerStoreRoot {
+    param(
+        [Parameter(Mandatory = $true)][string]$Pds,
+        [string]$PreTestOverride = ''
+    )
+    # Ensure OpenLogigramPsiStudio (CasperServerStoreResolver) is available.
+    $launcher = $null
+    try {
+        $launcher = Find-BuiltExe 'OpenLogigramPsiStudio'
+    } catch {
+        Write-Host "Building OpenLogigramPsiStudio for PreTest/Server resolution..."
+        Invoke-DotNet @(
+            'build', 'Applications\OpenLogigramPsiStudio\OpenLogigramPsiStudio.csproj',
+            '-c', $Configuration, '-p:Platform=x64'
+        )
+        $launcher = Find-BuiltExe 'OpenLogigramPsiStudio'
+    }
+
+    $resolveArgs = @('--resolve-server-root', '--casper', $Pds)
+    if ($PreTestOverride) {
+        $resolveArgs += @('--pretest', $PreTestOverride)
+    }
+
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $output = & $launcher @resolveArgs 2>&1
+    $exit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+
+    if ($exit -ne 0) {
+        $msg = ($output | Out-String).Trim()
+        if (-not $msg) { $msg = "OpenLogigramPsiStudio --resolve-server-root exited $exit" }
+        throw $msg
+    }
+
+    $pathLine = $output | Where-Object { $_ -is [string] -or $_.ToString() } | ForEach-Object { $_.ToString() } |
+        Where-Object { $_ -and ($_ -notmatch '^(Exception|Error|InvalidOperation)') } |
+        Select-Object -Last 1
+    if (-not $pathLine) {
+        throw "OpenLogigramPsiStudio --resolve-server-root returned no PreTest path. Output: $($output | Out-String)"
+    }
+
+    $resolved = $pathLine.Trim()
+    if (-not (Test-Path -LiteralPath $resolved)) {
+        throw "Casper Server / PreTest path not found: $resolved (from Dataset / -PreTest). No fallback to PreTest.081."
+    }
+    return $resolved
+}
 
 # One scrub offset for State/Outcome + GazeHits (-GazeDelaySec is an alias when ScrubDelaySec left at 0).
 $effectiveScrubDelaySec = $ScrubDelaySec
@@ -226,6 +279,10 @@ foreach ($step in $order) {
                 'test', 'UnitTests\DelayedStreamCopy.Tests\DelayedStreamCopy.Tests.csproj',
                 '-c', $Configuration, '-p:Platform=x64', '--no-restore'
             )
+            Invoke-DotNet @(
+                'test', 'UnitTests\OpenLogigramPsiStudio.Tests\OpenLogigramPsiStudio.Tests.csproj',
+                '-c', $Configuration, '-p:Platform=x64', '--no-restore'
+            )
             try {
                 Invoke-DotNet @(
                     'test', 'UnitTests\Visualizations.Tests\Visualizations.Tests.csproj',
@@ -267,9 +324,7 @@ foreach ($step in $order) {
             if (-not (Test-Path $csproj)) {
                 throw "Spike42GazeHits.csproj not found: $csproj"
             }
-            if (-not (Test-Path $casperServerPath)) {
-                throw "Casper Server store path not found: $casperServerPath (expected PreTest.081 next to Casper5.pds)"
-            }
+            $casperServerPath = Resolve-CasperServerStoreRoot -Pds $CasperPds -PreTestOverride $PreTest
             Invoke-DotNet @(
                 'build', $csproj,
                 '-c', 'Release'
@@ -279,7 +334,8 @@ foreach ($step in $order) {
                 throw "Spike42GazeHits.exe not found after build: $gazeExe"
             }
             Write-Host "Exe: $gazeExe"
-            Write-Host "Server: $casperServerPath"
+            Write-Host "Server (resolved PreTest): $casperServerPath"
+            if ($PreTest) { Write-Host "PreTest override: $PreTest" }
             Write-Host "Out: $gazeHitsOutRoot"
             Write-Host "ScrubDelaySec: $scrubDelayInvariant (Spike42.GazeHit OT = raw + delay)"
             & $gazeExe `

@@ -36,6 +36,7 @@ namespace OpenLogigramPsiStudio
         /// --gaze-hits &lt;Casper5.Spike42GazeHits|storeDir&gt; --post-process &lt;Casper5.PostProcess|storeDir&gt;
         /// --psi-studio &lt;PsiStudio.exe&gt;
         /// --layout &lt;name&gt; --no-launch.
+        /// Resolve-only: --resolve-server-root [--pretest|--session &lt;PreTest.NNN&gt;] prints the PreTest folder and exits.
         /// </param>
         /// <returns>Process exit code.</returns>
         public static int Main(string[] args)
@@ -43,6 +44,26 @@ namespace OpenLogigramPsiStudio
             try
             {
                 string casperPds = GetArg(args, "--casper") ?? DefaultCasperPds;
+                bool resolveServerRoot = args.Any(a =>
+                    string.Equals(a, "--resolve-server-root", StringComparison.OrdinalIgnoreCase));
+
+                // Story 5.1: print PreTest folder for GazeHits --store-path and exit (used by Run-Logigram1.ps1).
+                if (resolveServerRoot)
+                {
+                    casperPds = Path.GetFullPath(casperPds);
+                    bool pretestFlagPresent = HasFlag(args, "--pretest") || HasFlag(args, "--session");
+                    string pretest = GetArg(args, "--pretest") ?? GetArg(args, "--session");
+                    if (pretestFlagPresent && string.IsNullOrWhiteSpace(pretest))
+                    {
+                        throw new InvalidOperationException(
+                            "--pretest / --session requires a value (e.g. PreTest.054).");
+                    }
+
+                    string serverRoot = CasperServerStoreResolver.ResolvePreTestFolderFromDataset(casperPds, pretest);
+                    Console.WriteLine(serverRoot);
+                    return 0;
+                }
+
                 string analysisArg = GetArg(args, "--analysis")
                     ?? Path.Combine(Path.GetDirectoryName(casperPds) ?? ".", "Casper5.Logigram1Analysis.pds");
                 string gazeHitsArg = GetArg(args, "--gaze-hits")
@@ -228,6 +249,19 @@ namespace OpenLogigramPsiStudio
                     return siblingDir;
                 }
 
+                // Story 5.1: Server store uses Decision B (explicit session via caller; prefer PreTest.081; else sole).
+                if (string.Equals(storeName, CasperServerStoreResolver.ServerStoreName, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        return CasperServerStoreResolver.ResolvePreTestFolderFromDataset(path);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return null;
+                    }
+                }
+
                 Dataset ds = Dataset.Load(path);
                 IPartition partition = ds.Sessions?
                     .SelectMany(s => s.Partitions)
@@ -363,6 +397,12 @@ namespace OpenLogigramPsiStudio
 
             doc.Save(settingsPath);
             Console.WriteLine("PsiStudio layout set to '" + layoutName + "'.");
+        }
+
+        private static bool HasFlag(string[] args, string name)
+        {
+            return args != null
+                && args.Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
         }
 
         private static string GetArg(string[] args, string name)

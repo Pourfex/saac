@@ -85,6 +85,7 @@ Default steps: **Build → Viz → Analysis → Open**. Stops PsiStudio automati
 .\scripts\Run-Logigram1.ps1 -Steps Analysis,Open         # re-analyze + reopen
 .\scripts\Run-Logigram1.ps1 -Steps Open                  # reopen PsiStudio only
 .\scripts\Run-Logigram1.ps1 -SkipAnalysis                # reuse existing analysis store
+.\scripts\Run-Logigram1.ps1 -Steps GazeHits -PreTest PreTest.054   # GazeHits against non-.081 Server store
 ```
 
 ### Parameters
@@ -97,6 +98,7 @@ Default steps: **Build → Viz → Analysis → Open**. Stops PsiStudio automati
 | `-Configuration` | `Debug` | `dotnet` `-c`. |
 | `-Platform` | `x64` | Build platform. |
 | `-CasperPds` | `..\Ressources\Casper81\Casper5\Casper5.pds` | Input Casper Dataset (never mutate). |
+| `-PreTest` / `-Session` | (unset) | Optional PreTest / session for GazeHits Server `--store-path` (e.g. `PreTest.054`). When omitted: prefer `PreTest.081` if that Server partition is in the `.pds`, else the sole Server partition, else fail asking for `-PreTest`. Never silently falls back to `.081` when an explicit choice is missing. |
 | `-Logigram1Config` | `Applications\Logigram1Analysis\logigram1.json` | Analysis config. |
 | `-PsiStudio` | `..\psi\...\Microsoft.Psi.PsiStudio.exe` (Release net472) | PsiStudio exe. |
 | `-Layout` | `Logigram` | PsiStudio layout name. |
