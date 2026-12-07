@@ -29,7 +29,7 @@ dotnet build Applications/OpenLogigramPsiStudio/OpenLogigramPsiStudio.csproj -c 
 | `--analysis <path.pds\|storeDir>` | Sibling `Casper5.Logigram1Analysis.pds` / folder (or `Casper5.<PreTest>.Logigram1Analysis.pds` when `--pretest` is explicit non-`.081`). **Required** — missing path fails naming `--analysis`. |
 | `--gaze-hits <path\|storeDir>` | Sibling `Casper5.Spike42GazeHits` (scoped when explicit non-`.081`). **Optional** — omitted with `(none — run …)` when the store is absent. |
 | `--post-process <path\|storeDir>` | Sibling `Casper5.PostProcess` (scoped when explicit non-`.081`). **Optional** — omitted with `(none — run …)` when the store is absent. |
-| `--write-session-pds <path.pds>` | Write a single-session Casper catalog (must be a **distinct** path from `--casper`; same-path is refused). |
+| `--write-session-pds <path.pds>` | Write a single-session Casper catalog (must be a **distinct** path from `--casper`; same-path is refused). Used by `Run-Logigram1.ps1 -Steps Analysis` for explicit non-`.081` `-PreTest` (`Casper5.<PreTest>.pds`); input Casper is unchanged. Unknown session fails loud (no `.081` fallback). |
 | `--psi-studio <exe>` | Fork build under `Dev\psi\…\Microsoft.Psi.PsiStudio.exe` |
 | `--layout <name>` | `Logigram` (`Documents\PsiStudio\Layouts\Logigram.plo`) |
 | `--no-launch` | Only write the combined `.pds` |

@@ -34,7 +34,13 @@ Useful variants:
 
 # Nudge the video instead: delayed copy of VideoRemoteApp/FullScreen into a sibling PostProcess store (+1.5s), open
 .\scripts\Run-Logigram1.ps1 -Steps DelayVideo,Open -VideoDelaySec 1.5
+
+# Develop Analysis on default/.081, then validate the same logigram1.json on another PreTest
+.\scripts\Run-Logigram1.ps1 -Steps Analysis
+.\scripts\Run-Logigram1.ps1 -Steps Analysis -PreTest PreTest.054
 ```
+
+**Analysis retarget:** `Run-Logigram1.ps1 -Steps Analysis` always passes `--store` and `--output-path` into `Logigram1Analysis.exe` (CLI overrides config `StorePath` / `OutputPath`). There is no Analysis `--pretest`. Explicit non-`.081` `-PreTest` writes a session-only catalog (`Casper5.<PreTest>.pds`, input Casper unchanged) then analyzes into `Casper5.<PreTest>.Logigram1Analysis.pds`. Default / `.081` / a sole non-`.081` session without explicit `-PreTest` (Decision B, same as DelayVideo/Open) stay unscoped `Casper5.pds` → `Casper5.Logigram1Analysis.pds`. Same `EnabledUnits` retargets another PreTest with no Logic edits. Re-running the same target may replace that sibling; different PreTest / store identities do not overwrite each other by default. Missing required Logic topics still fail loud (no `.081` fallback). Direct CLI: pass an already-scoped `.pds` and/or `--output-path`.
 
 **Steps** (extend this list as epics grow): `Build`, `Viz`, `Analysis`, `GazeHits`, `DelayVideo`, `Open` (+ `Test` via `-Tests`). `DelayVideo` is opt-in: it is not part of `All` (it copies the video into a sibling PostProcess store without mutating Casper, ~3.6 GB for Casper5).
 

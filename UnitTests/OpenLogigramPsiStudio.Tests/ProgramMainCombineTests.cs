@@ -230,6 +230,86 @@ namespace OpenLogigramPsiStudio.Tests
         }
 
         [TestMethod]
+        public void ProgramMain_WriteSessionPds_Explicit054_WritesSessionOnlyCatalog_LeavesInputUnchanged()
+        {
+            string pds = this.WriteCasperPds("PreTest.081", "PreTest.054");
+            string originalCasper = File.ReadAllText(pds);
+            string outPds = Path.Combine(this.datasetDir, "Casper5.PreTest.054.pds");
+
+            int exit = RunMain(
+                new[] { "--casper", pds, "--write-session-pds", outPds, "--pretest", "PreTest.054" },
+                out string stdout,
+                out string stderr);
+
+            Assert.AreEqual(0, exit, stderr + stdout);
+            Assert.IsTrue(File.Exists(outPds), stdout + stderr);
+            Assert.AreEqual(originalCasper, File.ReadAllText(pds), "input Casper .pds must stay read-only");
+
+            Dataset loaded = Dataset.Load(outPds);
+            Assert.AreEqual(1, loaded.Sessions.Count, stdout);
+            Assert.AreEqual("PreTest.054", loaded.Sessions[0].Name);
+            StringAssert.Contains(stderr, "Wrote single-session Dataset");
+            StringAssert.Contains(stderr, "PreTest.054");
+            StringAssert.Contains(stdout, outPds);
+            Assert.IsFalse(File.Exists(Path.Combine(this.datasetDir, "Casper5.WithLogigram1.pds")));
+        }
+
+        [TestMethod]
+        public void ProgramMain_WriteSessionPds_TwoNon081_DistinctSessionCatalogs_LeavesInputUnchanged()
+        {
+            string pds = this.WriteCasperPds("PreTest.081", "PreTest.023", "PreTest.054");
+            string originalCasper = File.ReadAllText(pds);
+            string out023 = Path.Combine(this.datasetDir, "Casper5.PreTest.023.pds");
+            string out054 = Path.Combine(this.datasetDir, "Casper5.PreTest.054.pds");
+
+            int exit023 = RunMain(
+                new[] { "--casper", pds, "--write-session-pds", out023, "--pretest", "PreTest.023" },
+                out string stdout023,
+                out string stderr023);
+            Assert.AreEqual(0, exit023, stderr023 + stdout023);
+
+            int exit054 = RunMain(
+                new[] { "--casper", pds, "--write-session-pds", out054, "--pretest", "PreTest.054" },
+                out string stdout054,
+                out string stderr054);
+            Assert.AreEqual(0, exit054, stderr054 + stdout054);
+
+            Assert.AreEqual(originalCasper, File.ReadAllText(pds), "input Casper .pds must stay read-only");
+            Assert.AreNotEqual(Path.GetFullPath(out023), Path.GetFullPath(out054));
+
+            Dataset catalog023 = Dataset.Load(out023);
+            Dataset catalog054 = Dataset.Load(out054);
+            Assert.AreEqual(1, catalog023.Sessions.Count, stdout023);
+            Assert.AreEqual("PreTest.023", catalog023.Sessions[0].Name);
+            Assert.AreEqual(1, catalog054.Sessions.Count, stdout054);
+            Assert.AreEqual("PreTest.054", catalog054.Sessions[0].Name);
+            StringAssert.Contains(stderr023, "PreTest.023");
+            StringAssert.Contains(stderr054, "PreTest.054");
+            Assert.IsFalse(File.Exists(Path.Combine(this.datasetDir, "Casper5.WithLogigram1.pds")));
+        }
+
+        [TestMethod]
+        public void ProgramMain_WriteSessionPds_UnknownPretest_FailsNamingSession_NoFallback_LeavesInputUnchanged()
+        {
+            string pds = this.WriteCasperPds("PreTest.081", "PreTest.054");
+            string originalCasper = File.ReadAllText(pds);
+            string outPds = Path.Combine(this.datasetDir, "Casper5.PreTest.999.pds");
+
+            int exit = RunMain(
+                new[] { "--casper", pds, "--write-session-pds", outPds, "--pretest", "PreTest.999" },
+                out string stdout,
+                out string stderr);
+
+            Assert.AreNotEqual(0, exit);
+            StringAssert.Contains(stderr, "PreTest.999");
+            StringAssert.Contains(stderr, "No fallback to PreTest.081");
+            Assert.AreEqual(originalCasper, File.ReadAllText(pds), "input Casper .pds must stay read-only");
+            Assert.IsFalse(File.Exists(outPds), "must not write a catalog when the PreTest session is missing");
+            Assert.IsFalse(stdout.IndexOf("Wrote single-session", StringComparison.OrdinalIgnoreCase) >= 0);
+            Assert.IsFalse(File.Exists(Path.Combine(this.datasetDir, "Casper5.WithLogigram1.pds")));
+        }
+
+        [TestMethod]
         public void ProgramMain_WriteSessionPds_SamePathAsCasper_RefusesAndLeavesInputUnchanged()
         {
             string pds = Path.Combine(this.datasetDir, "Casper5.pds");

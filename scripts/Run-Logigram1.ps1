@@ -31,6 +31,11 @@
 .EXAMPLE
   # Delayed copy of VideoRemoteApp/FullScreen into a sibling PostProcess store (+1.5s), then reopen
   .\scripts\Run-Logigram1.ps1 -Steps DelayVideo,Open -VideoDelaySec 1.5
+
+.EXAMPLE
+  # Develop on default/.081, then validate the same logigram1.json on another PreTest
+  .\scripts\Run-Logigram1.ps1 -Steps Analysis
+  .\scripts\Run-Logigram1.ps1 -Steps Analysis -PreTest PreTest.054
 #>
 [CmdletBinding()]
 param(
@@ -46,8 +51,11 @@ param(
     [string]$PsiStudio = 'C:\Users\alexi\Documents\Dev\psi\Sources\Tools\PsiStudio\Microsoft.Psi.PsiStudio\bin\Release\net472\Microsoft.Psi.PsiStudio.exe',
     [string]$Layout = 'Logigram',
 
-    # Optional PreTest / session override for GazeHits Server store (e.g. PreTest.054).
-    # When omitted: prefer PreTest.081 if present in the .pds, else the sole Server, else fail asking for -PreTest.
+    # Optional PreTest / session for Analysis input+output, GazeHits Server, DelayVideo, and Open
+    # (e.g. PreTest.054). Explicit non-.081 scopes session catalog + analysis sibling
+    # (Casper5.<PreTest>.pds / .Logigram1Analysis.pds). Omitted / .081 / Decision B sole non-.081
+    # without override stay unscoped Casper5.*. When omitted: prefer PreTest.081 if present in the
+    # .pds, else the sole Server, else fail asking for -PreTest.
     [Alias('Session')]
     [string]$PreTest = '',
 

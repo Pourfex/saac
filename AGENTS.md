@@ -89,8 +89,12 @@ Default steps: **Build → Viz → Analysis → Open**. Stops PsiStudio automati
 .\scripts\Run-Logigram1.ps1 -Steps DelayVideo -VideoDelaySec 1.5   # default .081 -> Casper5.PostProcess (store PostProcess)
 .\scripts\Run-Logigram1.ps1 -Steps DelayVideo,Open -PreTest PreTest.054 -VideoDelaySec 1.5  # -> Casper5.PreTest.054.PostProcess + open
 .\scripts\Run-Logigram1.ps1 -Steps Analysis,Open -PreTest PreTest.023  # analysis -> Casper5.PreTest.023.Logigram1Analysis + open that session
+.\scripts\Run-Logigram1.ps1 -Steps Analysis                         # develop: unscoped Casper5.pds -> Casper5.Logigram1Analysis.pds
+.\scripts\Run-Logigram1.ps1 -Steps Analysis -PreTest PreTest.054    # validate same logigram1.json -> Casper5.PreTest.054.Logigram1Analysis.pds
 .\scripts\Run-Logigram1.ps1 -Steps Open -PreTest PreTest.054       # PsiStudio combined .pds keeps only that Casper session
 ```
+
+Analysis is path-only (no `--pretest` on `Logigram1Analysis.exe`). `Run-Logigram1.ps1 -Steps Analysis` **always** passes `--store` and `--output-path`. Explicit non-`.081` `-PreTest` first writes a session-only catalog (`Casper5.<PreTest>.pds`, input Casper unchanged) then analyzes that store into `Casper5.<PreTest>.Logigram1Analysis.pds`. Default / `.081` / Decision B sole non-`.081` without override stay on unscoped `Casper5.pds` → `Casper5.Logigram1Analysis.pds`. Direct CLI users pass an already-scoped `.pds` and/or `--output-path`. Same `EnabledUnits` in `logigram1.json` retargets another PreTest/store with no Logic code changes. Re-running the same target may replace that sibling; different PreTest / store identities do not overwrite each other by default.
 
 ### Parameters
 

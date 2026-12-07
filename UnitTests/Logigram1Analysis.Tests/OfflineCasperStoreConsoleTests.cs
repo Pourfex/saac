@@ -53,6 +53,21 @@ namespace Logigram1Analysis.Tests
             StringAssert.Contains(stderr.ToString(), "--store");
         }
 
+        /// <summary>Empty <c>--output-path</c> value prints usage and exits non-zero.</summary>
+        [TestMethod]
+        public void Run_WithEmptyOutputPathValue_ReturnsNonZeroAndPrintsUsage()
+        {
+            var stderr = new StringWriter();
+            int exit = OfflineCasperStoreConsole.Run(
+                new[] { "--store", "unused.pds", "--output-path" },
+                new StringWriter(),
+                stderr);
+
+            Assert.AreNotEqual(0, exit);
+            StringAssert.Contains(stderr.ToString(), "Missing value for --output-path");
+            StringAssert.Contains(stderr.ToString(), OfflineCasperStoreConsole.Usage);
+        }
+
         /// <summary>
         /// Empty <c>--store</c> beside a valid <c>--config</c> fails as missing store value and does not open the config store.
         /// </summary>
@@ -376,6 +391,60 @@ namespace Logigram1Analysis.Tests
             {
                 Dataset dataset = CreatePreTestShapedDataset(folder, pds, fullScreenWithData: true, area1WithData: false);
                 Assert.IsNull(OfflineCasperStoreConsole.VerifyRequiredStreams(dataset));
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
+        /// <summary>
+        /// Split per-user Whisper stores (<c>WhisperStreaming_Audio_User_N</c> / <c>Audio</c>) satisfy
+        /// the PreTest.081-shaped <c>WhisperStreaming/Audio_User_*</c> smoke check.
+        /// </summary>
+        [TestMethod]
+        public void VerifyRequiredStreams_SplitWhisperPerUserStores_PassesWhenAudioHasData()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-split-whisper-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "SplitWhisper.pds");
+            try
+            {
+                Dataset dataset = CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    splitWhisperStores: true);
+                Assert.IsNull(OfflineCasperStoreConsole.VerifyRequiredStreams(dataset));
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
+        /// <summary>Split Whisper per-user stores with empty Audio fail RequireData (no silent pass).</summary>
+        [TestMethod]
+        public void VerifyRequiredStreams_SplitWhisperPerUserStores_EmptyAudio_FailsNamingEmptyStream()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-split-whisper-empty-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "SplitWhisperEmpty.pds");
+            try
+            {
+                Dataset dataset = CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    splitWhisperStores: true,
+                    splitWhisperWithData: false);
+                string error = OfflineCasperStoreConsole.VerifyRequiredStreams(dataset);
+
+                Assert.IsNotNull(error, "Expected empty-stream failure.");
+                StringAssert.Contains(error, "empty");
+                StringAssert.Contains(error, "WhisperStreaming/Audio_User_1");
             }
             finally
             {
@@ -1033,6 +1102,214 @@ namespace Logigram1Analysis.Tests
                 Assert.IsFalse(
                     ReadAnalysisStates(sharedOut).Any(state => state.BatteryId == 7),
                     "Clear-before-write must not leave BatteryId from the first store.");
+            }
+            finally
+            {
+                TryDeleteDirectory(root);
+            }
+        }
+
+        /// <summary>
+        /// CLI <c>--store</c> + <c>--output-path</c> retarget: same EnabledUnits config, two input stores,
+        /// distinct output paths; first output stays attributable after the second run. CLI wins over JSON
+        /// <c>OutputPath</c>.
+        /// </summary>
+        [TestMethod]
+        public void Run_WithCliOutputPath_TwoStores_SameEnabledUnits_DistinctOutsAndIdentity()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-cli-out-" + Guid.NewGuid().ToString("N"));
+            string folderA = Path.Combine(root, "StoreA");
+            string folderB = Path.Combine(root, "StoreB");
+            Directory.CreateDirectory(folderA);
+            Directory.CreateDirectory(folderB);
+            string pdsA = Path.Combine(folderA, "FirstStore.pds");
+            string pdsB = Path.Combine(folderB, "SecondStore.pds");
+            string outA = Path.Combine(root, "Casper5.Logigram1Analysis.pds");
+            string outB = Path.Combine(root, "Casper5.PreTest.054.Logigram1Analysis.pds");
+            string jsonOnlyOut = Path.Combine(root, "FromJsonOutputPath.pds");
+            string configPath = Path.Combine(root, "logigram1.json");
+            DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folderA,
+                    pdsA,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (11, start, start.AddSeconds(3)),
+                    });
+                CreatePreTestShapedDataset(
+                    folderB,
+                    pdsB,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (22, start, start.AddSeconds(4)),
+                    });
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pdsA)
+                    + ", \"EnabledUnits\": [ \"Logigram1.GammaPath\" ]"
+                    + ", \"OutputPath\": " + JsonString(jsonOnlyOut) + " }");
+
+                var stdoutA = new StringWriter();
+                var stderrA = new StringWriter();
+                int exitA = OfflineCasperStoreConsole.Run(
+                    new[] { "--config", configPath, "--store", pdsA, "--output-path", outA },
+                    stdoutA,
+                    stderrA);
+                Assert.AreEqual(0, exitA, stderrA.ToString());
+
+                var stdoutB = new StringWriter();
+                var stderrB = new StringWriter();
+                int exitB = OfflineCasperStoreConsole.Run(
+                    new[] { "--config", configPath, "--store", pdsB, "--output-path", outB },
+                    stdoutB,
+                    stderrB);
+                Assert.AreEqual(0, exitB, stderrB.ToString());
+
+                AssertSessionIdentity(stdoutA.ToString(), pdsA);
+                AssertSessionIdentity(stdoutB.ToString(), pdsB);
+                StringAssert.Contains(stdoutA.ToString(), outA);
+                StringAssert.Contains(stdoutB.ToString(), outB);
+                Assert.IsTrue(File.Exists(outA), stdoutA.ToString());
+                Assert.IsTrue(File.Exists(outB), stdoutB.ToString());
+                Assert.AreNotEqual(Path.GetFullPath(outA), Path.GetFullPath(outB));
+                Assert.IsFalse(
+                    File.Exists(jsonOnlyOut),
+                    "CLI --output-path must win over config OutputPath.");
+
+                Dataset analysisA = Dataset.Load(outA);
+                Dataset analysisB = Dataset.Load(outB);
+                AssertAnalysisSessionName(analysisA, pdsA);
+                AssertAnalysisSessionName(analysisB, pdsB);
+                Assert.IsTrue(ReadAnalysisStates(outA).Any(state => state.BatteryId == 11), "Store A BatteryId=11");
+                Assert.IsTrue(ReadAnalysisStates(outB).Any(state => state.BatteryId == 22), "Store B BatteryId=22");
+            }
+            finally
+            {
+                TryDeleteDirectory(root);
+            }
+        }
+
+        /// <summary>
+        /// CLI <c>--output-path</c> equal to the input Dataset is rejected; input untouched; exit non-zero.
+        /// </summary>
+        [TestMethod]
+        public void Run_WithCliOutputPathEqualToInput_RejectsAndLeavesInputUntouched()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-cli-overwrite-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string pds = Path.Combine(folder, "Same.pds");
+            string configPath = Path.Combine(folder, "logigram1.json");
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folder,
+                    pds,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics);
+                DateTime before = File.GetLastWriteTimeUtc(pds);
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pds)
+                    + ", \"EnabledUnits\": [ \"Logigram1.GammaPath\" ] }");
+
+                var stdout = new StringWriter();
+                var stderr = new StringWriter();
+                int exit = OfflineCasperStoreConsole.Run(
+                    new[] { "--config", configPath, "--store", pds, "--output-path", pds },
+                    stdout,
+                    stderr);
+
+                Assert.AreNotEqual(0, exit, stdout.ToString());
+                StringAssert.Contains(stderr.ToString(), "must not overwrite the input Dataset");
+                Assert.IsTrue(File.Exists(pds));
+                Assert.AreEqual(before, File.GetLastWriteTimeUtc(pds), "Input Dataset must remain untouched.");
+                Assert.IsFalse(
+                    stdout.ToString().IndexOf("Analysis output Dataset:", StringComparison.Ordinal) >= 0);
+            }
+            finally
+            {
+                TryDeleteDirectory(folder);
+            }
+        }
+
+        /// <summary>
+        /// Same EnabledUnits + CLI <c>--store</c> / <c>--output-path</c> on a split-Whisper PreTest.054-shaped
+        /// catalog completes and writes a distinct analysis sibling (develop→validate retarget).
+        /// </summary>
+        [TestMethod]
+        public void Run_WithCliOutputPath_SplitWhisperStore_CompletesWithDistinctSibling()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "Logigram1Analysis-cli-split-whisper-" + Guid.NewGuid().ToString("N"));
+            string folder081 = Path.Combine(root, "PreTest081");
+            string folder054 = Path.Combine(root, "PreTest054");
+            Directory.CreateDirectory(folder081);
+            Directory.CreateDirectory(folder054);
+            string pds081 = Path.Combine(folder081, "Casper5.pds");
+            string pds054 = Path.Combine(folder054, "Casper5.PreTest.054.pds");
+            string out081 = Path.Combine(root, "Casper5.Logigram1Analysis.pds");
+            string out054 = Path.Combine(root, "Casper5.PreTest.054.Logigram1Analysis.pds");
+            string configPath = Path.Combine(root, "logigram1.json");
+            DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+            try
+            {
+                CreatePreTestShapedDataset(
+                    folder081,
+                    pds081,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (11, start, start.AddSeconds(3)),
+                    });
+                CreatePreTestShapedDataset(
+                    folder054,
+                    pds054,
+                    fullScreenWithData: true,
+                    area1WithData: false,
+                    logicTopics: Logigram1UnitTopicRegistry.GammaPathTopics,
+                    batterySegments: new List<(int, DateTime, DateTime)>
+                    {
+                        (54, start, start.AddSeconds(4)),
+                    },
+                    splitWhisperStores: true);
+
+                File.WriteAllText(
+                    configPath,
+                    "{ \"StorePath\": " + JsonString(pds081)
+                    + ", \"EnabledUnits\": [ \"Logigram1.GammaPath\" ] }");
+
+                int exit081 = OfflineCasperStoreConsole.Run(
+                    new[] { "--config", configPath, "--store", pds081, "--output-path", out081 },
+                    new StringWriter(),
+                    new StringWriter());
+                Assert.AreEqual(0, exit081);
+
+                var stdout054 = new StringWriter();
+                var stderr054 = new StringWriter();
+                int exit054 = OfflineCasperStoreConsole.Run(
+                    new[] { "--config", configPath, "--store", pds054, "--output-path", out054 },
+                    stdout054,
+                    stderr054);
+                Assert.AreEqual(0, exit054, stderr054.ToString());
+
+                AssertSessionIdentity(stdout054.ToString(), pds054);
+                Assert.IsTrue(File.Exists(out081), "Unscoped sibling must remain after the 054 run.");
+                Assert.IsTrue(File.Exists(out054), stdout054.ToString());
+                AssertAnalysisSessionName(Dataset.Load(out081), pds081);
+                AssertAnalysisSessionName(Dataset.Load(out054), pds054);
+                Assert.IsTrue(ReadAnalysisStates(out054).Any(state => state.BatteryId == 54));
             }
             finally
             {
@@ -2481,6 +2758,11 @@ namespace Logigram1Analysis.Tests
         /// When true with Validation pressed, opens Porte1 and writes two later DiffSelects so
         /// Press-different can persist Beta. Mutually exclusive with <paramref name="pressSameValidationAlpha"/>.
         /// </param>
+        /// <param name="splitWhisperStores">
+        /// When true, persist Whisper as per-user stores (<c>WhisperStreaming_Audio_User_N</c> / <c>Audio</c>),
+        /// matching PreTest.054 rather than the combined PreTest.081 <c>WhisperStreaming</c> partition.
+        /// </param>
+        /// <param name="splitWhisperWithData">Whether split Whisper <c>Audio</c> streams have recorded messages.</param>
         private static Dataset CreatePreTestShapedDataset(
             string folder,
             string pdsPath,
@@ -2495,12 +2777,30 @@ namespace Logigram1Analysis.Tests
             bool validationPressed = false,
             bool createInEntryWindow = false,
             bool pressSameValidationAlpha = false,
-            bool pressDifferentPersistsBeta = false)
+            bool pressDifferentPersistsBeta = false,
+            bool splitWhisperStores = false,
+            bool splitWhisperWithData = true)
         {
             DateTime start = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
 
             WriteStore(folder, "VideoRemoteApp", new[] { ("FullScreen", fullScreenWithData) }, start);
-            WriteStore(folder, "WhisperStreaming", new[] { ("Audio_User_1", true), ("Audio_User_2", true) }, start);
+            if (splitWhisperStores)
+            {
+                WriteStore(
+                    folder,
+                    "WhisperStreaming_Audio_User_1",
+                    new[] { ("Audio", splitWhisperWithData) },
+                    start);
+                WriteStore(
+                    folder,
+                    "WhisperStreaming_Audio_User_2",
+                    new[] { ("Audio", splitWhisperWithData) },
+                    start);
+            }
+            else
+            {
+                WriteStore(folder, "WhisperStreaming", new[] { ("Audio_User_1", true), ("Audio_User_2", true) }, start);
+            }
 
             // Former FirstUnit bag (node 1–2 + AlphaBeta gaze) vs leave/AABB/wrist bag (node 3 inputs).
             var node12TopicSet = new HashSet<string>(StringComparer.Ordinal)
@@ -2593,7 +2893,20 @@ namespace Logigram1Analysis.Tests
             var dataset = new Dataset(Path.GetFileNameWithoutExtension(pdsPath), pdsPath, autoSave: true);
             Session session = dataset.AddEmptySession("Session");
             session.AddPartitionFromPsiStoreAsync("VideoRemoteApp", Path.Combine(folder, "VideoRemoteApp")).GetAwaiter().GetResult();
-            session.AddPartitionFromPsiStoreAsync("WhisperStreaming", Path.Combine(folder, "WhisperStreaming")).GetAwaiter().GetResult();
+            if (splitWhisperStores)
+            {
+                session.AddPartitionFromPsiStoreAsync(
+                    "WhisperStreaming_Audio_User_1",
+                    Path.Combine(folder, "WhisperStreaming_Audio_User_1")).GetAwaiter().GetResult();
+                session.AddPartitionFromPsiStoreAsync(
+                    "WhisperStreaming_Audio_User_2",
+                    Path.Combine(folder, "WhisperStreaming_Audio_User_2")).GetAwaiter().GetResult();
+            }
+            else
+            {
+                session.AddPartitionFromPsiStoreAsync("WhisperStreaming", Path.Combine(folder, "WhisperStreaming")).GetAwaiter().GetResult();
+            }
+
             session.AddPartitionFromPsiStoreAsync("Server", Path.Combine(folder, "Server")).GetAwaiter().GetResult();
             dataset.Save();
             return Dataset.Load(pdsPath);

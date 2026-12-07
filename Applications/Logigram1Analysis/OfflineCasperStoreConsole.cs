@@ -40,6 +40,8 @@ namespace Logigram1Analysis
         /// <summary>
         /// Required partition/stream pairs matching PreTest.081 in PsiStudio.
         /// <c>RequireData</c> is false for Area streams (presence only — Casper catalogues often list empty Area1/Area2).
+        /// Some PreTests (e.g. PreTest.054) persist Whisper as per-user stores
+        /// <c>WhisperStreaming_Audio_User_N</c> / <c>Audio</c>; <see cref="FindStreamMetadata"/> accepts that layout.
         /// </summary>
         public static readonly (string Partition, string Stream, bool RequireData)[] RequiredStreams =
         {
@@ -707,7 +709,7 @@ namespace Logigram1Analysis
                 }
             }
 
-            return null;
+            return FindSplitWhisperAudioStream(dataset, partitionName, streamName);
         }
 
         /// <summary>
@@ -732,6 +734,47 @@ namespace Logigram1Analysis
             return partition.AvailableStreams != null
                 && partition.AvailableStreams.Any(stream =>
                     string.Equals(stream.StoreName, partitionName, StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// Some Casper PreTests persist Whisper as per-user stores
+        /// (<c>WhisperStreaming_Audio_User_1</c> / stream <c>Audio</c>) instead of a single
+        /// <c>WhisperStreaming</c> partition with <c>Audio_User_1</c> / <c>Audio_User_2</c>.
+        /// </summary>
+        private static IStreamMetadata FindSplitWhisperAudioStream(
+            Dataset dataset,
+            string partitionName,
+            string streamName)
+        {
+            if (!string.Equals(partitionName, "WhisperStreaming", StringComparison.Ordinal)
+                || string.IsNullOrEmpty(streamName)
+                || !streamName.StartsWith("Audio_User_", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            string splitPartitionName = partitionName + "_" + streamName;
+            foreach (Session session in dataset.Sessions)
+            {
+                foreach (IPartition partition in session.Partitions)
+                {
+                    if (!PartitionMatches(partition, splitPartitionName)
+                        || partition.AvailableStreams == null)
+                    {
+                        continue;
+                    }
+
+                    IStreamMetadata match = partition.AvailableStreams.FirstOrDefault(stream =>
+                        string.Equals(stream.Name, streamName, StringComparison.Ordinal)
+                        || string.Equals(stream.Name, "Audio", StringComparison.Ordinal));
+                    if (match != null)
+                    {
+                        return match;
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>
