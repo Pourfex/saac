@@ -211,6 +211,78 @@ namespace DelayedStreamCopy.Tests
         }
 
         [TestMethod]
+        public void Run_FromCasperPds_MultiSession_ExplicitPreTest054_Uses054Video_AndScopedOutRoot()
+        {
+            string pre081 = Path.Combine(this.tempRoot, "PreTest.081");
+            string pre054 = Path.Combine(this.tempRoot, "PreTest.054");
+            Directory.CreateDirectory(pre081);
+            Directory.CreateDirectory(pre054);
+            WriteSourceStore(pre081, "VideoRemoteApp", "FullScreen", Frames(2));
+            WriteSourceStore(pre054, "VideoRemoteApp", "FullScreen", Frames(5));
+
+            string pds = Path.Combine(this.tempRoot, "Casper5.pds");
+            var dataset = new Dataset("Casper5", pds, autoSave: true);
+            Session s081 = dataset.AddEmptySession("PreTest.081");
+            s081.AddPartitionFromPsiStoreAsync("VideoRemoteApp", pre081, "VideoRemoteApp").GetAwaiter().GetResult();
+            Session s054 = dataset.AddEmptySession("PreTest.054");
+            s054.AddPartitionFromPsiStoreAsync("VideoRemoteApp", pre054, "VideoRemoteApp").GetAwaiter().GetResult();
+            dataset.Save();
+
+            var stdout = new StringWriter();
+            int exit = DelayedStreamCopyConsole.Run(
+                new[] { "--casper", pds, "--pretest", "PreTest.054", "--delay-sec", "0.5", "--no-pds" },
+                stdout,
+                new StringWriter());
+
+            Assert.AreEqual(0, exit, stdout.ToString());
+            StringAssert.Contains(stdout.ToString(), "PreTest.054");
+            string outRoot = Path.Combine(this.tempRoot, "Casper5.PreTest.054.PostProcess");
+            Assert.IsTrue(Directory.Exists(Path.Combine(outRoot, "PostProcess.0000")), stdout.ToString());
+            Assert.AreEqual(5, ReadStream("PostProcess", outRoot, "FullScreen").Frames.Count);
+            Assert.IsFalse(Directory.Exists(Path.Combine(this.tempRoot, "Casper5.PostProcess")));
+        }
+
+        [TestMethod]
+        public void Run_FromCasperPds_MultiSession_DefaultPrefers081()
+        {
+            string pre081 = Path.Combine(this.tempRoot, "PreTest.081");
+            string pre054 = Path.Combine(this.tempRoot, "PreTest.054");
+            Directory.CreateDirectory(pre081);
+            Directory.CreateDirectory(pre054);
+            WriteSourceStore(pre081, "VideoRemoteApp", "FullScreen", Frames(4));
+            WriteSourceStore(pre054, "VideoRemoteApp", "FullScreen", Frames(7));
+
+            string pds = Path.Combine(this.tempRoot, "Casper5.pds");
+            var dataset = new Dataset("Casper5", pds, autoSave: true);
+            Session s081 = dataset.AddEmptySession("PreTest.081");
+            s081.AddPartitionFromPsiStoreAsync("VideoRemoteApp", pre081, "VideoRemoteApp").GetAwaiter().GetResult();
+            Session s054 = dataset.AddEmptySession("PreTest.054");
+            s054.AddPartitionFromPsiStoreAsync("VideoRemoteApp", pre054, "VideoRemoteApp").GetAwaiter().GetResult();
+            dataset.Save();
+
+            var stdout = new StringWriter();
+            int exit = DelayedStreamCopyConsole.Run(
+                new[] { "--casper", pds, "--delay-sec", "0", "--no-pds" },
+                stdout,
+                new StringWriter());
+
+            Assert.AreEqual(0, exit, stdout.ToString());
+            string outRoot = Path.Combine(this.tempRoot, "Casper5.PostProcess");
+            Assert.AreEqual(4, ReadStream("PostProcess", outRoot, "FullScreen").Frames.Count);
+        }
+
+        [TestMethod]
+        public void ResolveSessionName_UnknownExplicit_NoFallbackTo081()
+        {
+            var ex = Assert.ThrowsException<DelayedStreamCopyException>(() =>
+                DelayedStreamCopyConsole.ResolveSessionName(
+                    new[] { "PreTest.081", "PreTest.054" },
+                    "PreTest.999"));
+            StringAssert.Contains(ex.Message, "PreTest.999");
+            StringAssert.Contains(ex.Message, "No fallback to PreTest.081");
+        }
+
+        [TestMethod]
         public void Run_WrongStreamType_FailsLoudAndWritesNothing()
         {
             string casperRoot = Path.Combine(this.tempRoot, "PreTest.081");

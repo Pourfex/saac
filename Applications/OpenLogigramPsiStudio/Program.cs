@@ -46,30 +46,57 @@ namespace OpenLogigramPsiStudio
                 string casperPds = GetArg(args, "--casper") ?? DefaultCasperPds;
                 bool resolveServerRoot = args.Any(a =>
                     string.Equals(a, "--resolve-server-root", StringComparison.OrdinalIgnoreCase));
+                bool pretestFlagPresent = HasFlag(args, "--pretest") || HasFlag(args, "--session");
+                string pretest = GetArg(args, "--pretest") ?? GetArg(args, "--session");
+                if (pretestFlagPresent && string.IsNullOrWhiteSpace(pretest))
+                {
+                    throw new InvalidOperationException(
+                        "--pretest / --session requires a value (e.g. PreTest.054).");
+                }
 
                 // Story 5.1: print PreTest folder for GazeHits --store-path and exit (used by Run-Logigram1.ps1).
                 if (resolveServerRoot)
                 {
                     casperPds = Path.GetFullPath(casperPds);
-                    bool pretestFlagPresent = HasFlag(args, "--pretest") || HasFlag(args, "--session");
-                    string pretest = GetArg(args, "--pretest") ?? GetArg(args, "--session");
-                    if (pretestFlagPresent && string.IsNullOrWhiteSpace(pretest))
-                    {
-                        throw new InvalidOperationException(
-                            "--pretest / --session requires a value (e.g. PreTest.054).");
-                    }
-
                     string serverRoot = CasperServerStoreResolver.ResolvePreTestFolderFromDataset(casperPds, pretest);
                     Console.WriteLine(serverRoot);
                     return 0;
                 }
 
-                string analysisArg = GetArg(args, "--analysis")
-                    ?? Path.Combine(Path.GetDirectoryName(casperPds) ?? ".", "Casper5.Logigram1Analysis.pds");
-                string gazeHitsArg = GetArg(args, "--gaze-hits")
-                    ?? Path.Combine(Path.GetDirectoryName(casperPds) ?? ".", "Casper5.Spike42GazeHits");
-                string postProcessArg = GetArg(args, "--post-process")
-                    ?? Path.Combine(Path.GetDirectoryName(casperPds) ?? ".", "Casper5.PostProcess");
+                // Write a Casper .pds that contains only the chosen PreTest session (Analysis --store input).
+                string writeSessionPds = GetArg(args, "--write-session-pds");
+                if (writeSessionPds != null)
+                {
+                    if (string.IsNullOrWhiteSpace(writeSessionPds))
+                    {
+                        throw new InvalidOperationException("--write-session-pds requires a path (e.g. Casper5.PreTest.023.pds).");
+                    }
+
+                    casperPds = Path.GetFullPath(casperPds);
+                    string outPds = Path.GetFullPath(writeSessionPds);
+                    string sessionName = WriteSessionOnlyDataset(casperPds, outPds, pretest);
+                    Console.WriteLine(outPds);
+                    Console.Error.WriteLine("Wrote single-session Dataset for " + sessionName + " -> " + outPds);
+                    return 0;
+                }
+
+                string casperDirForDefaults = Path.GetDirectoryName(Path.GetFullPath(casperPds ?? DefaultCasperPds)) ?? ".";
+                string pdsBaseForDefaults = Path.GetFileNameWithoutExtension(casperPds ?? DefaultCasperPds);
+                string analysisDefault = Path.Combine(casperDirForDefaults, pdsBaseForDefaults + ".Logigram1Analysis.pds");
+                string gazeDefault = Path.Combine(casperDirForDefaults, pdsBaseForDefaults + ".Spike42GazeHits");
+                string postDefault = Path.Combine(casperDirForDefaults, pdsBaseForDefaults + ".PostProcess");
+                if (!string.IsNullOrWhiteSpace(pretest)
+                    && !string.Equals(pretest.Trim(), CasperServerStoreResolver.PreferredPreTestSession, StringComparison.OrdinalIgnoreCase))
+                {
+                    string scoped = pdsBaseForDefaults + "." + pretest.Trim();
+                    analysisDefault = Path.Combine(casperDirForDefaults, scoped + ".Logigram1Analysis.pds");
+                    gazeDefault = Path.Combine(casperDirForDefaults, scoped + ".Spike42GazeHits");
+                    postDefault = Path.Combine(casperDirForDefaults, scoped + ".PostProcess");
+                }
+
+                string analysisArg = GetArg(args, "--analysis") ?? analysisDefault;
+                string gazeHitsArg = GetArg(args, "--gaze-hits") ?? gazeDefault;
+                string postProcessArg = GetArg(args, "--post-process") ?? postDefault;
                 string psiStudioExe = GetArg(args, "--psi-studio") ?? DefaultPsiStudioExe;
                 string layoutName = GetArg(args, "--layout") ?? DefaultLayoutName;
                 bool noLaunch = args.Any(a => string.Equals(a, "--no-launch", StringComparison.OrdinalIgnoreCase));
@@ -98,6 +125,10 @@ namespace OpenLogigramPsiStudio
                     Path.GetFileNameWithoutExtension(casperPds) + ".WithLogigram1.pds");
 
                 Console.WriteLine("Casper dataset:   " + casperPds);
+                Console.WriteLine(
+                    string.IsNullOrWhiteSpace(pretest)
+                        ? "PreTest session:   (Decision B default)"
+                        : "PreTest session:   " + pretest);
                 Console.WriteLine("Analysis store:   " + analysisStoreRoot);
                 Console.WriteLine(
                     gazeHitsStoreRoot != null
@@ -109,7 +140,8 @@ namespace OpenLogigramPsiStudio
                         : "PostProcess store: (none — run DelayedStreamCopy / -Steps DelayVideo to add the delayed video copy)");
                 Console.WriteLine("Combined dataset: " + combinedPds);
 
-                BuildCombinedDataset(casperPds, analysisStoreRoot, gazeHitsStoreRoot, postProcessStoreRoot, combinedPds);
+                BuildCombinedDataset(
+                    casperPds, analysisStoreRoot, gazeHitsStoreRoot, postProcessStoreRoot, combinedPds, pretest);
                 EnsureLayoutSelected(layoutName);
 
                 if (noLaunch)
@@ -147,20 +179,71 @@ namespace OpenLogigramPsiStudio
             }
         }
 
-        private static void BuildCombinedDataset(
-            string casperPds,
-            string analysisStoreRoot,
-            string gazeHitsStoreRoot,
-            string postProcessStoreRoot,
-            string combinedPds)
+        /// <summary>
+        /// Writes a Casper Dataset that contains only the chosen PreTest session (for Analysis --store).
+        /// </summary>
+        /// <param name="casperPds">Multi-session Casper <c>.pds</c>.</param>
+        /// <param name="outPds">Output single-session <c>.pds</c> path.</param>
+        /// <param name="explicitPreTest">Optional PreTest / session override.</param>
+        /// <returns>The kept session name.</returns>
+        private static string WriteSessionOnlyDataset(string casperPds, string outPds, string explicitPreTest)
         {
             Dataset casper = Dataset.Load(casperPds);
+            Session session = KeepOnlySession(casper, explicitPreTest);
+            string directory = Path.GetDirectoryName(outPds);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            casper.Name = Path.GetFileNameWithoutExtension(outPds);
+            casper.SaveAs(outPds);
+            return session.Name;
+        }
+
+        private static Session KeepOnlySession(Dataset casper, string explicitPreTest)
+        {
             if (casper.Sessions == null || casper.Sessions.Count == 0)
             {
                 throw new InvalidOperationException("Casper dataset has no sessions.");
             }
 
-            Session session = casper.Sessions[0];
+            string sessionName = CasperServerStoreResolver.ResolveSessionName(
+                casper.Sessions.Select(s => s.Name),
+                explicitPreTest);
+            foreach (Session other in casper.Sessions.Where(s =>
+                !string.Equals(s.Name, sessionName, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                casper.RemoveSession(other);
+            }
+
+            Session session = casper.Sessions.FirstOrDefault(s =>
+                string.Equals(s.Name, sessionName, StringComparison.OrdinalIgnoreCase));
+            if (session == null)
+            {
+                throw new InvalidOperationException(
+                    "Casper session disappeared after selection: " + sessionName);
+            }
+
+            return session;
+        }
+
+        private static void BuildCombinedDataset(
+            string casperPds,
+            string analysisStoreRoot,
+            string gazeHitsStoreRoot,
+            string postProcessStoreRoot,
+            string combinedPds,
+            string explicitPreTest = null)
+        {
+            Dataset casper = Dataset.Load(casperPds);
+
+            // Multi-session Casper5.pds: keep only the chosen PreTest session so PsiStudio opens that timeline
+            // (previously always Sessions[0] = PreTest.081).
+            Session session = KeepOnlySession(casper, explicitPreTest);
+
+            Console.WriteLine("Open session:      " + session.Name + " (other PreTest sessions omitted from combined .pds)");
+
             bool analysisPresent = session.Partitions != null
                 && session.Partitions.Any(p =>
                     string.Equals(p.Name, AnalysisStoreName, StringComparison.OrdinalIgnoreCase)

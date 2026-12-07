@@ -34,7 +34,8 @@ namespace Logigram1Analysis
         /// Usage line printed when neither <c>--config</c> nor <c>--store</c> is supplied (or args are invalid).
         /// </summary>
         public const string Usage =
-            "Usage: Logigram1Analysis --config <file.json> [--store <path.pds>] [--scrub-delay-sec <sec>] | --store <path.pds> [--scrub-delay-sec <sec>]";
+            "Usage: Logigram1Analysis --config <file.json> [--store <path.pds>] [--output-path <out.pds>] [--scrub-delay-sec <sec>] "
+            + "| --store <path.pds> [--output-path <out.pds>] [--scrub-delay-sec <sec>]";
 
         /// <summary>
         /// Required partition/stream pairs matching PreTest.081 in PsiStudio.
@@ -365,6 +366,7 @@ namespace Logigram1Analysis
             string storeFlag = TryGetNamedArgument(args, "--store");
             string configFlag = TryGetNamedArgument(args, "--config");
             string scrubDelayFlag = TryGetNamedArgument(args, "--scrub-delay-sec");
+            string outputPathFlag = TryGetNamedArgument(args, "--output-path");
 
             Logigram1Configuration configuration = null;
             if (configFlag != null)
@@ -382,6 +384,17 @@ namespace Logigram1Analysis
                 : Array.Empty<string>();
             outputPathOverride = configuration?.OutputPath;
             scrubDelaySec = configuration?.ScrubDelaySec ?? 0.0;
+
+            if (outputPathFlag != null)
+            {
+                if (string.IsNullOrWhiteSpace(outputPathFlag))
+                {
+                    throw new ArgumentException("Missing value for --output-path <out.pds>.");
+                }
+
+                // CLI wins over config OutputPath (PreTest-scoped sibling from Run-Logigram1).
+                outputPathOverride = outputPathFlag;
+            }
 
             if (scrubDelayFlag != null)
             {

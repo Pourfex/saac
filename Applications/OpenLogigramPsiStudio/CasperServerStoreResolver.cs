@@ -94,6 +94,65 @@ namespace OpenLogigramPsiStudio
         }
 
         /// <summary>
+        /// Picks which Dataset session name to open (Decision B on session names).
+        /// </summary>
+        /// <param name="sessionNames">Session names from the Casper <c>.pds</c>.</param>
+        /// <param name="explicitPreTest">Optional <c>-PreTest</c> / session override.</param>
+        /// <returns>The session name to keep in the combined Dataset.</returns>
+        public static string ResolveSessionName(
+            IEnumerable<string> sessionNames,
+            string explicitPreTest = null)
+        {
+            List<string> names = (sessionNames ?? Array.Empty<string>())
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Select(n => n.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (!string.IsNullOrWhiteSpace(explicitPreTest))
+            {
+                string key = explicitPreTest.Trim();
+                string match = names.FirstOrDefault(n =>
+                    string.Equals(n, key, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileName(n.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), key, StringComparison.OrdinalIgnoreCase));
+                if (match == null)
+                {
+                    string available = names.Count == 0
+                        ? "(none)"
+                        : string.Join(", ", names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+                    throw new InvalidOperationException(
+                        "Casper session not found for -PreTest '" + key + "'. Available sessions: " + available
+                        + ". No fallback to " + PreferredPreTestSession + ".");
+                }
+
+                return match;
+            }
+
+            if (names.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    "Casper dataset has no sessions. Pass -PreTest <PreTest.NNN> or fix the .pds.");
+            }
+
+            string preferred = names.FirstOrDefault(n =>
+                string.Equals(n, PreferredPreTestSession, StringComparison.OrdinalIgnoreCase));
+            if (preferred != null)
+            {
+                return preferred;
+            }
+
+            if (names.Count == 1)
+            {
+                return names[0];
+            }
+
+            throw new InvalidOperationException(
+                "Multiple Casper sessions found (" + string.Join(", ", names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                + "). Pass -PreTest <session> to choose one (develop default "
+                + PreferredPreTestSession + " was not present).");
+        }
+
+        /// <summary>
         /// Loads a Casper <c>.pds</c> and resolves the PreTest folder for the Server store.
         /// </summary>
         /// <param name="casperPds">Path to the Casper Dataset file.</param>

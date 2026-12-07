@@ -248,6 +248,42 @@ namespace OpenLogigramPsiStudio.Tests
         }
 
         [TestMethod]
+        public void ResolveSessionName_DefaultPrefers081()
+        {
+            string name = CasperServerStoreResolver.ResolveSessionName(
+                new[] { "PreTest.081", "PreTest.054" });
+
+            Assert.AreEqual("PreTest.081", name);
+        }
+
+        [TestMethod]
+        public void ResolveSessionName_Explicit054()
+        {
+            string name = CasperServerStoreResolver.ResolveSessionName(
+                new[] { "PreTest.081", "PreTest.054" },
+                explicitPreTest: "PreTest.054");
+
+            Assert.AreEqual("PreTest.054", name);
+        }
+
+        [TestMethod]
+        public void ResolveSessionName_Unknown_NoFallbackTo081()
+        {
+            try
+            {
+                CasperServerStoreResolver.ResolveSessionName(
+                    new[] { "PreTest.081", "PreTest.054" },
+                    explicitPreTest: "PreTest.999");
+                Assert.Fail("Expected InvalidOperationException");
+            }
+            catch (InvalidOperationException ex)
+            {
+                StringAssert.Contains(ex.Message, "PreTest.999");
+                StringAssert.Contains(ex.Message, "No fallback to PreTest.081");
+            }
+        }
+
+        [TestMethod]
         public void ProgramMain_ResolveServerRoot_DefaultAndExplicit054()
         {
             string pre081 = this.MakePreTestWithServer("PreTest.081");

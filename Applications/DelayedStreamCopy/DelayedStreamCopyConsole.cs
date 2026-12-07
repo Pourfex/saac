@@ -7,6 +7,7 @@
 namespace DelayedStreamCopy
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
     using System.Linq;
@@ -27,7 +28,11 @@ namespace DelayedStreamCopy
         /// </summary>
         public const string Usage =
             "Usage: DelayedStreamCopy [--casper <Casper5.pds> | --store-path <dir> --store-name <name>] "
+            + "[--pretest|--session <PreTest.NNN>] "
             + "[--partition VideoRemoteApp] [--stream FullScreen] [--delay-sec <signed seconds>] [--out-root <dir>] [--no-pds]";
+
+        /// <summary>Develop-default PreTest session when multiple VideoRemoteApp partitions exist.</summary>
+        public const string PreferredPreTestSession = "PreTest.081";
 
         /// <summary>
         /// Runs the tool.
@@ -54,6 +59,15 @@ namespace DelayedStreamCopy
                 string casperPds = GetArg(args, "--casper");
                 string storePathArg = GetArg(args, "--store-path");
                 string storeNameArg = GetArg(args, "--store-name");
+                bool pretestFlagPresent = HasFlag(args, "--pretest") || HasFlag(args, "--session");
+                string pretest = GetArg(args, "--pretest") ?? GetArg(args, "--session");
+                if (pretestFlagPresent && string.IsNullOrWhiteSpace(pretest))
+                {
+                    stderr.WriteLine("FAIL: --pretest / --session requires a value (e.g. PreTest.054).");
+                    stderr.WriteLine(Usage);
+                    return 2;
+                }
+
                 string partition = GetArg(args, "--partition") ?? DelayedStreamCopier.DefaultPartition;
                 string stream = GetArg(args, "--stream") ?? DelayedStreamCopier.DefaultStream;
                 string outRoot = GetArg(args, "--out-root");
@@ -73,6 +87,7 @@ namespace DelayedStreamCopy
 
                 string storeName;
                 string storeRoot;
+                string resolvedSession = null;
                 if (storePathArg != null)
                 {
                     storeRoot = storePathArg;
@@ -81,12 +96,21 @@ namespace DelayedStreamCopy
                 else
                 {
                     casperPds = Path.GetFullPath(casperPds ?? DefaultCasperPds);
-                    ResolveFromCasper(casperPds, partition, stream, out storeName, out storeRoot);
+                    ResolveFromCasper(
+                        casperPds, partition, stream, pretest, out storeName, out storeRoot, out resolvedSession);
                     if (outRoot == null)
                     {
+                        // Keep Casper5.PostProcess for default / PreTest.081; scope only when an explicit non-.081 -PreTest is set.
+                        string suffix = DelayedStreamCopier.OutputStoreName;
+                        if (!string.IsNullOrWhiteSpace(pretest)
+                            && !string.Equals(pretest.Trim(), PreferredPreTestSession, StringComparison.OrdinalIgnoreCase))
+                        {
+                            suffix = pretest.Trim() + "." + DelayedStreamCopier.OutputStoreName;
+                        }
+
                         outRoot = Path.Combine(
                             Path.GetDirectoryName(casperPds) ?? ".",
-                            Path.GetFileNameWithoutExtension(casperPds) + "." + DelayedStreamCopier.OutputStoreName);
+                            Path.GetFileNameWithoutExtension(casperPds) + "." + suffix);
                     }
                 }
 
@@ -99,6 +123,11 @@ namespace DelayedStreamCopy
 
                 outRoot = Path.GetFullPath(outRoot);
                 stdout.WriteLine("DelayedStreamCopy");
+                if (!string.IsNullOrWhiteSpace(resolvedSession))
+                {
+                    stdout.WriteLine($"  session = {resolvedSession}");
+                }
+
                 stdout.WriteLine($"  source = {partition}/{stream} (store \"{storeName}\" @ {Path.GetFullPath(storeRoot)})");
                 stdout.WriteLine($"  delaySec = {delaySec.ToString("F3", CultureInfo.InvariantCulture)} (OT = raw + delay)");
                 stdout.WriteLine($"  outRoot = {outRoot} (store {DelayedStreamCopier.OutputStoreName})");
@@ -138,7 +167,24 @@ namespace DelayedStreamCopy
             }
         }
 
-        private static void ResolveFromCasper(string casperPds, string partitionName, string streamName, out string storeName, out string storeRoot)
+        /// <summary>
+        /// Resolves VideoRemoteApp (or override partition) from the chosen Casper session (Decision B).
+        /// </summary>
+        /// <param name="casperPds">Casper dataset path.</param>
+        /// <param name="partitionName">Partition / store name to find.</param>
+        /// <param name="streamName">Stream name (for error text).</param>
+        /// <param name="explicitPreTest">Optional PreTest / session override.</param>
+        /// <param name="storeName">Resolved Psi store name.</param>
+        /// <param name="storeRoot">Resolved PreTest folder containing the store.</param>
+        /// <param name="resolvedSession">Chosen Dataset session name.</param>
+        public static void ResolveFromCasper(
+            string casperPds,
+            string partitionName,
+            string streamName,
+            string explicitPreTest,
+            out string storeName,
+            out string storeRoot,
+            out string resolvedSession)
         {
             if (!File.Exists(casperPds))
             {
@@ -146,15 +192,29 @@ namespace DelayedStreamCopy
             }
 
             Dataset dataset = Dataset.Load(casperPds);
-            IPartition partition = dataset.Sessions?
-                .SelectMany(s => s.Partitions)
-                .FirstOrDefault(p =>
-                    string.Equals(p.Name, partitionName, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(p.StoreName, partitionName, StringComparison.OrdinalIgnoreCase));
-            if (partition == null || string.IsNullOrEmpty(partition.StorePath))
+            if (dataset.Sessions == null || dataset.Sessions.Count == 0)
+            {
+                throw new DelayedStreamCopyException($"Casper dataset has no sessions: {casperPds}");
+            }
+
+            List<Session> sessionsWithPartition = dataset.Sessions
+                .Where(s => s?.Partitions != null
+                    && s.Partitions.Any(p => PartitionMatches(p, partitionName)))
+                .ToList();
+
+            string sessionName = ResolveSessionName(
+                sessionsWithPartition.Select(s => s.Name),
+                explicitPreTest);
+            resolvedSession = sessionName;
+
+            Session session = sessionsWithPartition.First(s =>
+                string.Equals(s.Name, sessionName, StringComparison.OrdinalIgnoreCase));
+            IPartition partition = session.Partitions.First(p => PartitionMatches(p, partitionName));
+            if (string.IsNullOrEmpty(partition.StorePath))
             {
                 throw new DelayedStreamCopyException(
-                    $"Source stream missing: partition \"{partitionName}\" (stream \"{streamName}\") not found in {casperPds}.");
+                    $"Source stream missing: partition \"{partitionName}\" (stream \"{streamName}\") "
+                    + $"in session \"{sessionName}\" has empty StorePath ({casperPds}).");
             }
 
             storeName = partition.StoreName;
@@ -168,6 +228,75 @@ namespace DelayedStreamCopy
             storeRoot = Path.GetFileName(storePath).StartsWith(storeName + ".", StringComparison.OrdinalIgnoreCase)
                 ? Path.GetDirectoryName(storePath)
                 : storePath;
+        }
+
+        /// <summary>
+        /// Decision B session pick (same rule as Open / GazeHits PreTest resolution).
+        /// </summary>
+        /// <param name="sessionNames">Candidate session names that have the source partition.</param>
+        /// <param name="explicitPreTest">Optional override.</param>
+        /// <returns>Chosen session name.</returns>
+        public static string ResolveSessionName(IEnumerable<string> sessionNames, string explicitPreTest = null)
+        {
+            List<string> names = (sessionNames ?? Array.Empty<string>())
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Select(n => n.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (!string.IsNullOrWhiteSpace(explicitPreTest))
+            {
+                string key = explicitPreTest.Trim();
+                string match = names.FirstOrDefault(n =>
+                    string.Equals(n, key, StringComparison.OrdinalIgnoreCase));
+                if (match == null)
+                {
+                    string available = names.Count == 0
+                        ? "(none)"
+                        : string.Join(", ", names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+                    throw new DelayedStreamCopyException(
+                        $"Casper session not found for -PreTest '{key}'. Available sessions with source partition: {available}. "
+                        + $"No fallback to {PreferredPreTestSession}.");
+                }
+
+                return match;
+            }
+
+            if (names.Count == 0)
+            {
+                throw new DelayedStreamCopyException(
+                    "Source partition not found in any Casper session. Pass --pretest <PreTest.NNN> or fix the .pds.");
+            }
+
+            string preferred = names.FirstOrDefault(n =>
+                string.Equals(n, PreferredPreTestSession, StringComparison.OrdinalIgnoreCase));
+            if (preferred != null)
+            {
+                return preferred;
+            }
+
+            if (names.Count == 1)
+            {
+                return names[0];
+            }
+
+            throw new DelayedStreamCopyException(
+                "Multiple Casper sessions have the source partition ("
+                + string.Join(", ", names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                + $"). Pass --pretest <session> to choose one (develop default {PreferredPreTestSession} was not present).");
+        }
+
+        private static bool PartitionMatches(IPartition partition, string partitionName)
+        {
+            return partition != null
+                && (string.Equals(partition.Name, partitionName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(partition.StoreName, partitionName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool HasFlag(string[] args, string name)
+        {
+            return args != null
+                && args.Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
         }
 
         private static string GetArg(string[] args, string name)

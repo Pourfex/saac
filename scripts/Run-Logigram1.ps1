@@ -153,29 +153,64 @@ if ($SkipOpen) { [void]$active.Remove('Open') }
 
 $devRoot = Split-Path $saacRoot -Parent
 $spikeDumpDir = Join-Path $devRoot 'Ressources\_analysis-out\_tmp-dump'
-$gazeHitsOutRoot = Join-Path (Split-Path $CasperPds -Parent) (
-    [IO.Path]::GetFileNameWithoutExtension($CasperPds) + '.Spike42GazeHits')
-$postProcessOutRoot = Join-Path (Split-Path $CasperPds -Parent) (
-    [IO.Path]::GetFileNameWithoutExtension($CasperPds) + '.PostProcess')
+$casperDir = Split-Path $CasperPds -Parent
+$pdsBase = [IO.Path]::GetFileNameWithoutExtension($CasperPds)
+# Non-default PreTest gets isolated Analysis / GazeHits / PostProcess; develop default stays Casper5.*.
+$artifactSuffix = if ($PreTest -and $PreTest -ne 'PreTest.081') { ".$PreTest" } else { '' }
+$sessionPds = Join-Path $casperDir ($pdsBase + $artifactSuffix + $(if ($artifactSuffix) { '.pds' } else { '' }))
+# When scoped: Casper5.PreTest.023.pds; when default: reuse $CasperPds as-is.
+if (-not $artifactSuffix) { $sessionPds = $CasperPds }
+$analysisOutPds = Join-Path $casperDir ($pdsBase + $artifactSuffix + '.Logigram1Analysis.pds')
+$gazeHitsOutRoot = Join-Path $casperDir ($pdsBase + $artifactSuffix + '.Spike42GazeHits')
+$postProcessOutRoot = Join-Path $casperDir ($pdsBase + $artifactSuffix + '.PostProcess')
 $videoDelayInvariant = $VideoDelaySec.ToString([cultureinfo]::InvariantCulture)
 
-function Resolve-CasperServerStoreRoot {
-    param(
-        [Parameter(Mandatory = $true)][string]$Pds,
-        [string]$PreTestOverride = ''
-    )
-    # Ensure OpenLogigramPsiStudio (CasperServerStoreResolver) is available.
+function Ensure-OpenLogigramPsiStudio {
     $launcher = $null
     try {
         $launcher = Find-BuiltExe 'OpenLogigramPsiStudio'
     } catch {
-        Write-Host "Building OpenLogigramPsiStudio for PreTest/Server resolution..."
+        Write-Host "Building OpenLogigramPsiStudio..."
         Invoke-DotNet @(
             'build', 'Applications\OpenLogigramPsiStudio\OpenLogigramPsiStudio.csproj',
             '-c', $Configuration, '-p:Platform=x64'
         )
         $launcher = Find-BuiltExe 'OpenLogigramPsiStudio'
     }
+    return $launcher
+}
+
+function Write-PreTestSessionPds {
+    param(
+        [Parameter(Mandatory = $true)][string]$Pds,
+        [Parameter(Mandatory = $true)][string]$OutPds,
+        [string]$PreTestOverride = ''
+    )
+    $launcher = Ensure-OpenLogigramPsiStudio
+    $args = @('--write-session-pds', $OutPds, '--casper', $Pds)
+    if ($PreTestOverride) {
+        $args += @('--pretest', $PreTestOverride)
+    }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $output = & $launcher @args 2>&1
+    $exit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($exit -ne 0) {
+        throw ("Failed to write session Dataset: " + (($output | Out-String).Trim()))
+    }
+    if (-not (Test-Path -LiteralPath $OutPds)) {
+        throw "Session Dataset not written: $OutPds. Output: $($output | Out-String)"
+    }
+    Write-Host "Session Dataset: $OutPds"
+}
+
+function Resolve-CasperServerStoreRoot {
+    param(
+        [Parameter(Mandatory = $true)][string]$Pds,
+        [string]$PreTestOverride = ''
+    )
+    $launcher = Ensure-OpenLogigramPsiStudio
 
     $resolveArgs = @('--resolve-server-root', '--casper', $Pds)
     if ($PreTestOverride) {
@@ -308,11 +343,23 @@ foreach ($step in $order) {
             if (-not (Test-Path $Logigram1Config)) {
                 throw "Config not found: $Logigram1Config"
             }
+            if ($artifactSuffix) {
+                Write-PreTestSessionPds -Pds $CasperPds -OutPds $sessionPds -PreTestOverride $PreTest
+            }
             $analysisExe = Find-BuiltExe 'Logigram1Analysis'
             Write-Host "Exe: $analysisExe"
             Write-Host "Config: $Logigram1Config"
+            Write-Host "Store: $sessionPds"
+            Write-Host "Output: $analysisOutPds"
+            if ($PreTest) { Write-Host "PreTest: $PreTest" }
             Write-Host "ScrubDelaySec: $scrubDelayInvariant (State/Outcome OT shift)"
-            & $analysisExe '--config' $Logigram1Config '--scrub-delay-sec' $scrubDelayInvariant
+            $analysisArgs = @(
+                '--config', $Logigram1Config,
+                '--store', $sessionPds,
+                '--output-path', $analysisOutPds,
+                '--scrub-delay-sec', $scrubDelayInvariant
+            )
+            & $analysisExe @analysisArgs
             if ($LASTEXITCODE -ne 0) {
                 throw "Logigram1Analysis exited $LASTEXITCODE"
             }
@@ -357,12 +404,18 @@ foreach ($step in $order) {
             $delayExe = Find-BuiltExe 'DelayedStreamCopy'
             Write-Host "Exe: $delayExe"
             Write-Host "Casper: $CasperPds (input, never modified)"
+            if ($PreTest) { Write-Host "PreTest: $PreTest" }
             Write-Host "Out: $postProcessOutRoot (store PostProcess)"
             Write-Host "VideoDelaySec: $videoDelayInvariant (PostProcess/FullScreen OT = raw + delay)"
-            & $delayExe `
-                '--casper' $CasperPds `
-                '--out-root' $postProcessOutRoot `
-                '--delay-sec' $videoDelayInvariant
+            $delayArgs = @(
+                '--casper', $CasperPds,
+                '--out-root', $postProcessOutRoot,
+                '--delay-sec', $videoDelayInvariant
+            )
+            if ($PreTest) {
+                $delayArgs += @('--pretest', $PreTest)
+            }
+            & $delayExe @delayArgs
             if ($LASTEXITCODE -ne 0) {
                 throw "DelayedStreamCopy exited $LASTEXITCODE"
             }
@@ -370,7 +423,7 @@ foreach ($step in $order) {
 
         'Open' {
             Write-Step 'Open (combined Casper + analysis [+ GazeHits] [+ PostProcess] Dataset -> PsiStudio / Logigram layout)'
-            $launcher = Find-BuiltExe 'OpenLogigramPsiStudio'
+            $launcher = Ensure-OpenLogigramPsiStudio
             # Ensure launcher is current even if Build was skipped
             if (-not ($active -contains 'Build')) {
                 Invoke-DotNet @(
@@ -383,9 +436,13 @@ foreach ($step in $order) {
                 '--casper', $CasperPds,
                 '--psi-studio', $PsiStudio,
                 '--layout', $Layout,
+                '--analysis', $analysisOutPds,
                 '--gaze-hits', $gazeHitsOutRoot,
                 '--post-process', $postProcessOutRoot
             )
+            if ($PreTest) {
+                $argList += @('--pretest', $PreTest)
+            }
             if ($NoLaunch) { $argList += '--no-launch' }
             & $launcher @argList
             if ($LASTEXITCODE -ne 0) {
