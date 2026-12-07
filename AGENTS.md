@@ -86,7 +86,8 @@ Default steps: **Build → Viz → Analysis → Open**. Stops PsiStudio automati
 .\scripts\Run-Logigram1.ps1 -Steps Open                  # reopen PsiStudio only
 .\scripts\Run-Logigram1.ps1 -SkipAnalysis                # reuse existing analysis store
 .\scripts\Run-Logigram1.ps1 -Steps GazeHits -PreTest PreTest.054   # GazeHits against non-.081 Server store
-.\scripts\Run-Logigram1.ps1 -Steps DelayVideo,Open -PreTest PreTest.054 -VideoDelaySec 1.5  # delayed FullScreen for that session + open
+.\scripts\Run-Logigram1.ps1 -Steps DelayVideo -VideoDelaySec 1.5   # default .081 -> Casper5.PostProcess (store PostProcess)
+.\scripts\Run-Logigram1.ps1 -Steps DelayVideo,Open -PreTest PreTest.054 -VideoDelaySec 1.5  # -> Casper5.PreTest.054.PostProcess + open
 .\scripts\Run-Logigram1.ps1 -Steps Analysis,Open -PreTest PreTest.023  # analysis -> Casper5.PreTest.023.Logigram1Analysis + open that session
 .\scripts\Run-Logigram1.ps1 -Steps Open -PreTest PreTest.054       # PsiStudio combined .pds keeps only that Casper session
 ```
@@ -101,11 +102,11 @@ Default steps: **Build → Viz → Analysis → Open**. Stops PsiStudio automati
 | `-Configuration` | `Debug` | `dotnet` `-c`. |
 | `-Platform` | `x64` | Build platform. |
 | `-CasperPds` | `..\Ressources\Casper81\Casper5\Casper5.pds` | Input Casper Dataset (never mutate). |
-| `-PreTest` / `-Session` | (unset) | Optional PreTest / session for Analysis input+output, GazeHits Server, DelayVideo, and Open. Non-`.081` scopes artifacts: `Casper5.PreTest.023.pds` (session-only input), `.Logigram1Analysis.pds`, `.Spike42GazeHits`, `.PostProcess`. When omitted: prefer `PreTest.081`, else sole session, else fail asking for `-PreTest`. |
+| `-PreTest` / `-Session` | (unset) | Optional PreTest / session for Analysis input+output, GazeHits Server, DelayVideo, and Open. When set to a non-`.081` value, scopes artifacts: `Casper5.PreTest.023.pds` (session-only input), `.Logigram1Analysis.pds`, `.Spike42GazeHits`, `.PostProcess`. Default / `.081` DelayVideo stays `Casper5.PostProcess`; non-`.081` isolation requires this explicit override (Decision B sole non-`.081` alone stays unscoped). When omitted: prefer `PreTest.081`, else sole session, else fail asking for `-PreTest`. |
 | `-Logigram1Config` | `Applications\Logigram1Analysis\logigram1.json` | Analysis config. |
 | `-PsiStudio` | `..\psi\...\Microsoft.Psi.PsiStudio.exe` (Release net472) | PsiStudio exe. |
 | `-Layout` | `Logigram` | PsiStudio layout name. |
 | `-NoLaunch` | off | Build combined `.pds` but do not start PsiStudio. |
-| `-VideoDelaySec` | `0` | Signed seconds for the opt-in `DelayVideo` step (`Applications/DelayedStreamCopy`): sibling `PostProcess` store with `FullScreen` (same name/payload/type) at OT + delay. Independent of `-ScrubDelaySec`. |
+| `-VideoDelaySec` | `0` | Signed seconds for the opt-in `DelayVideo` step (`Applications/DelayedStreamCopy`): sibling store/partition `PostProcess` with `FullScreen` (same name/payload/type) at OT + delay. Out-root `Casper5.PostProcess` by default; `Casper5.<PreTest>.PostProcess` only with explicit non-`.081` `-PreTest`. Independent of `-ScrubDelaySec`. |
 
 Related: `scripts/Open-LogigramPsiStudio.ps1` → thin wrapper for `-Steps Open`. Combined catalog: `Casper5.WithLogigram1.pds` (via `OpenLogigramPsiStudio`). Additional Assemblies: `build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll`.

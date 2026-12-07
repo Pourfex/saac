@@ -210,6 +210,9 @@ namespace DelayedStreamCopy.Tests
                 "sibling .pds must list the PostProcess partition");
         }
 
+        /// <summary>
+        /// Story 5.2: explicit non-.081 --pretest scopes the sibling folder; store name stays PostProcess.
+        /// </summary>
         [TestMethod]
         public void Run_FromCasperPds_MultiSession_ExplicitPreTest054_Uses054Video_AndScopedOutRoot()
         {
@@ -239,7 +242,9 @@ namespace DelayedStreamCopy.Tests
             string outRoot = Path.Combine(this.tempRoot, "Casper5.PreTest.054.PostProcess");
             Assert.IsTrue(Directory.Exists(Path.Combine(outRoot, "PostProcess.0000")), stdout.ToString());
             Assert.AreEqual(5, ReadStream("PostProcess", outRoot, "FullScreen").Frames.Count);
-            Assert.IsFalse(Directory.Exists(Path.Combine(this.tempRoot, "Casper5.PostProcess")));
+            Assert.IsFalse(
+                Directory.Exists(Path.Combine(this.tempRoot, "Casper5.PostProcess")),
+                "explicit non-.081 must not write the unscoped develop PostProcess root");
         }
 
         [TestMethod]
@@ -269,6 +274,75 @@ namespace DelayedStreamCopy.Tests
             Assert.AreEqual(0, exit, stdout.ToString());
             string outRoot = Path.Combine(this.tempRoot, "Casper5.PostProcess");
             Assert.AreEqual(4, ReadStream("PostProcess", outRoot, "FullScreen").Frames.Count);
+        }
+
+        /// <summary>
+        /// Story 5.2: explicit --pretest PreTest.081 must keep the unscoped develop out-root.
+        /// </summary>
+        [TestMethod]
+        public void Run_FromCasperPds_MultiSession_ExplicitPreTest081_UsesUnscopedOutRoot()
+        {
+            string pre081 = Path.Combine(this.tempRoot, "PreTest.081");
+            string pre054 = Path.Combine(this.tempRoot, "PreTest.054");
+            Directory.CreateDirectory(pre081);
+            Directory.CreateDirectory(pre054);
+            WriteSourceStore(pre081, "VideoRemoteApp", "FullScreen", Frames(4));
+            WriteSourceStore(pre054, "VideoRemoteApp", "FullScreen", Frames(7));
+
+            string pds = Path.Combine(this.tempRoot, "Casper5.pds");
+            var dataset = new Dataset("Casper5", pds, autoSave: true);
+            Session s081 = dataset.AddEmptySession("PreTest.081");
+            s081.AddPartitionFromPsiStoreAsync("VideoRemoteApp", pre081, "VideoRemoteApp").GetAwaiter().GetResult();
+            Session s054 = dataset.AddEmptySession("PreTest.054");
+            s054.AddPartitionFromPsiStoreAsync("VideoRemoteApp", pre054, "VideoRemoteApp").GetAwaiter().GetResult();
+            dataset.Save();
+
+            var stdout = new StringWriter();
+            int exit = DelayedStreamCopyConsole.Run(
+                new[] { "--casper", pds, "--pretest", "PreTest.081", "--delay-sec", "0", "--no-pds" },
+                stdout,
+                new StringWriter());
+
+            Assert.AreEqual(0, exit, stdout.ToString());
+            string outRoot = Path.Combine(this.tempRoot, "Casper5.PostProcess");
+            Assert.IsTrue(Directory.Exists(Path.Combine(outRoot, "PostProcess.0000")), stdout.ToString());
+            Assert.AreEqual(4, ReadStream("PostProcess", outRoot, "FullScreen").Frames.Count);
+            Assert.IsFalse(
+                Directory.Exists(Path.Combine(this.tempRoot, "Casper5.PreTest.081.PostProcess")),
+                "explicit PreTest.081 must stay unscoped Casper5.PostProcess");
+        }
+
+        /// <summary>
+        /// Story 5.2: Decision B alone (sole non-.081, no --pretest) must keep the unscoped develop out-root.
+        /// Isolation across non-.081 sessions requires an explicit --pretest override.
+        /// </summary>
+        [TestMethod]
+        public void Run_FromCasperPds_SoleNon081WithoutPreTest_UsesUnscopedOutRoot()
+        {
+            string pre054 = Path.Combine(this.tempRoot, "PreTest.054");
+            Directory.CreateDirectory(pre054);
+            WriteSourceStore(pre054, "VideoRemoteApp", "FullScreen", Frames(3));
+
+            string pds = Path.Combine(this.tempRoot, "Casper5.pds");
+            var dataset = new Dataset("Casper5", pds, autoSave: true);
+            Session s054 = dataset.AddEmptySession("PreTest.054");
+            s054.AddPartitionFromPsiStoreAsync("VideoRemoteApp", pre054, "VideoRemoteApp").GetAwaiter().GetResult();
+            dataset.Save();
+
+            var stdout = new StringWriter();
+            int exit = DelayedStreamCopyConsole.Run(
+                new[] { "--casper", pds, "--delay-sec", "0", "--no-pds" },
+                stdout,
+                new StringWriter());
+
+            Assert.AreEqual(0, exit, stdout.ToString());
+            StringAssert.Contains(stdout.ToString(), "PreTest.054");
+            string outRoot = Path.Combine(this.tempRoot, "Casper5.PostProcess");
+            Assert.IsTrue(Directory.Exists(Path.Combine(outRoot, "PostProcess.0000")), stdout.ToString());
+            Assert.AreEqual(3, ReadStream("PostProcess", outRoot, "FullScreen").Frames.Count);
+            Assert.IsFalse(
+                Directory.Exists(Path.Combine(this.tempRoot, "Casper5.PreTest.054.PostProcess")),
+                "sole non-.081 without --pretest must stay unscoped Casper5.PostProcess");
         }
 
         [TestMethod]

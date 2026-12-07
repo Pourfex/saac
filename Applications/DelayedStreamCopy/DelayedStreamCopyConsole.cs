@@ -61,7 +61,8 @@ namespace DelayedStreamCopy
                 string storeNameArg = GetArg(args, "--store-name");
                 bool pretestFlagPresent = HasFlag(args, "--pretest") || HasFlag(args, "--session");
                 string pretest = GetArg(args, "--pretest") ?? GetArg(args, "--session");
-                if (pretestFlagPresent && string.IsNullOrWhiteSpace(pretest))
+                if (pretestFlagPresent
+                    && (string.IsNullOrWhiteSpace(pretest) || pretest.StartsWith("--", StringComparison.Ordinal)))
                 {
                     stderr.WriteLine("FAIL: --pretest / --session requires a value (e.g. PreTest.054).");
                     stderr.WriteLine(Usage);

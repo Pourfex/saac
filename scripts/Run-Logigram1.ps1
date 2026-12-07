@@ -155,8 +155,10 @@ $devRoot = Split-Path $saacRoot -Parent
 $spikeDumpDir = Join-Path $devRoot 'Ressources\_analysis-out\_tmp-dump'
 $casperDir = Split-Path $CasperPds -Parent
 $pdsBase = [IO.Path]::GetFileNameWithoutExtension($CasperPds)
-# Non-default PreTest gets isolated Analysis / GazeHits / PostProcess; develop default stays Casper5.*.
-$artifactSuffix = if ($PreTest -and $PreTest -ne 'PreTest.081') { ".$PreTest" } else { '' }
+# Explicit non-.081 -PreTest isolates Analysis / GazeHits / PostProcess; default/.081 stays Casper5.*.
+# (Decision B sole non-.081 without -PreTest does not scope — same rule as DelayedStreamCopyConsole.)
+$preTestTrimmed = if ($PreTest) { $PreTest.Trim() } else { '' }
+$artifactSuffix = if ($preTestTrimmed -and -not [string]::Equals($preTestTrimmed, 'PreTest.081', [StringComparison]::OrdinalIgnoreCase)) { ".$preTestTrimmed" } else { '' }
 $sessionPds = Join-Path $casperDir ($pdsBase + $artifactSuffix + $(if ($artifactSuffix) { '.pds' } else { '' }))
 # When scoped: Casper5.PreTest.023.pds; when default: reuse $CasperPds as-is.
 if (-not $artifactSuffix) { $sessionPds = $CasperPds }
