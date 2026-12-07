@@ -109,4 +109,13 @@ Default steps: **Build → Viz → Analysis → Open**. Stops PsiStudio automati
 | `-NoLaunch` | off | Build combined `.pds` but do not start PsiStudio. |
 | `-VideoDelaySec` | `0` | Signed seconds for the opt-in `DelayVideo` step (`Applications/DelayedStreamCopy`): sibling store/partition `PostProcess` with `FullScreen` (same name/payload/type) at OT + delay. Out-root `Casper5.PostProcess` by default; `Casper5.<PreTest>.PostProcess` only with explicit non-`.081` `-PreTest`. Independent of `-ScrubDelaySec`. |
 
-Related: `scripts/Open-LogigramPsiStudio.ps1` → thin wrapper for `-Steps Open`. Combined catalog: `Casper5.WithLogigram1.pds` (via `OpenLogigramPsiStudio`). Additional Assemblies: `build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll`.
+### Open / combined Dataset
+
+`Open` builds **`{casperBase}.WithLogigram1.pds`** (always `Casper5.WithLogigram1.pds` next to the input Casper catalog — **not** session-scoped). A non-`.081` Open overwrites the previous combined file; session identity is the kept Casper session plus scoped sibling analysis / GazeHits / PostProcess paths.
+
+- `--pretest` / `-PreTest` / `-Session`: keep only that Casper session in the combined `.pds`. Explicit non-`.081` scopes sibling defaults to `Casper5.<PreTest>.Logigram1Analysis.pds`, `.Spike42GazeHits`, `.PostProcess`. Omitted / `PreTest.081` stay unscoped `Casper5.*`. Decision B sole non-`.081` without override stays unscoped.
+- Analysis store is required; missing path fails naming `--analysis`. GazeHits and PostProcess are optional (`(none — run …)` when absent); when present they attach as store names `Spike42GazeHits` and `PostProcess`.
+- Input Casper `.pds` is never mutated (`--write-session-pds` refuses the input path).
+- `scripts/Open-LogigramPsiStudio.ps1` forwards `-PreTest`/`-Session` into `Run-Logigram1.ps1 -Steps Open`.
+
+Related: `scripts/Open-LogigramPsiStudio.ps1` → thin wrapper for `-Steps Open` (pass `-PreTest`). Combined catalog: `Casper5.WithLogigram1.pds` (via `OpenLogigramPsiStudio`). Additional Assemblies: `build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll`.

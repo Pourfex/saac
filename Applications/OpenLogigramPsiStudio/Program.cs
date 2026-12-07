@@ -32,10 +32,13 @@ namespace OpenLogigramPsiStudio
         /// Entry point.
         /// </summary>
         /// <param name="args">
-        /// Optional: --casper &lt;Casper5.pds&gt; --analysis &lt;Casper5.Logigram1Analysis.pds|storeDir&gt;
+        /// Optional: --casper &lt;Casper5.pds&gt; --pretest|--session &lt;PreTest.NNN&gt;
+        /// --analysis &lt;Casper5.Logigram1Analysis.pds|storeDir&gt;
         /// --gaze-hits &lt;Casper5.Spike42GazeHits|storeDir&gt; --post-process &lt;Casper5.PostProcess|storeDir&gt;
-        /// --psi-studio &lt;PsiStudio.exe&gt;
+        /// --write-session-pds &lt;distinct.pds&gt; --psi-studio &lt;PsiStudio.exe&gt;
         /// --layout &lt;name&gt; --no-launch.
+        /// Combined catalog is always {casperBase}.WithLogigram1.pds (not session-scoped).
+        /// GazeHits and PostProcess are optional; analysis is required.
         /// Resolve-only: --resolve-server-root [--pretest|--session &lt;PreTest.NNN&gt;] prints the PreTest folder and exits.
         /// </param>
         /// <returns>Process exit code.</returns>
@@ -48,7 +51,8 @@ namespace OpenLogigramPsiStudio
                     string.Equals(a, "--resolve-server-root", StringComparison.OrdinalIgnoreCase));
                 bool pretestFlagPresent = HasFlag(args, "--pretest") || HasFlag(args, "--session");
                 string pretest = GetArg(args, "--pretest") ?? GetArg(args, "--session");
-                if (pretestFlagPresent && string.IsNullOrWhiteSpace(pretest))
+                if (pretestFlagPresent
+                    && (string.IsNullOrWhiteSpace(pretest) || pretest.StartsWith("--", StringComparison.Ordinal)))
                 {
                     throw new InvalidOperationException(
                         "--pretest / --session requires a value (e.g. PreTest.054).");
@@ -64,16 +68,31 @@ namespace OpenLogigramPsiStudio
                 }
 
                 // Write a Casper .pds that contains only the chosen PreTest session (Analysis --store input).
+                bool writeSessionFlagPresent = HasFlag(args, "--write-session-pds");
                 string writeSessionPds = GetArg(args, "--write-session-pds");
+                if (writeSessionFlagPresent
+                    && (string.IsNullOrWhiteSpace(writeSessionPds) || writeSessionPds.StartsWith("--", StringComparison.Ordinal)))
+                {
+                    throw new InvalidOperationException("--write-session-pds requires a path (e.g. Casper5.PreTest.023.pds).");
+                }
+
                 if (writeSessionPds != null)
                 {
-                    if (string.IsNullOrWhiteSpace(writeSessionPds))
-                    {
-                        throw new InvalidOperationException("--write-session-pds requires a path (e.g. Casper5.PreTest.023.pds).");
-                    }
-
                     casperPds = Path.GetFullPath(casperPds);
                     string outPds = Path.GetFullPath(writeSessionPds);
+                    if (SamePath(casperPds, outPds))
+                    {
+                        throw new InvalidOperationException(
+                            "--write-session-pds cannot overwrite the input Casper dataset: " + casperPds
+                            + ". Input Casper stores are read-only; pass a distinct output .pds.");
+                    }
+
+                    if (!File.Exists(casperPds))
+                    {
+                        Console.Error.WriteLine("Casper dataset not found: " + casperPds);
+                        return 1;
+                    }
+
                     string sessionName = WriteSessionOnlyDataset(casperPds, outPds, pretest);
                     Console.WriteLine(outPds);
                     Console.Error.WriteLine("Wrote single-session Dataset for " + sessionName + " -> " + outPds);
@@ -108,11 +127,19 @@ namespace OpenLogigramPsiStudio
                     return 1;
                 }
 
+                // Unknown --pretest must fail naming the session (no .081 fallback) before combine.
+                Dataset casperForSession = Dataset.Load(casperPds);
+                CasperServerStoreResolver.ResolveSessionName(
+                    (casperForSession.Sessions ?? Enumerable.Empty<Session>()).Select(s => s.Name),
+                    pretest);
+
+                string analysisAttempted = Path.GetFullPath(analysisArg);
                 string analysisStoreRoot = ResolveAnalysisStoreRoot(analysisArg);
                 if (analysisStoreRoot == null)
                 {
                     Console.Error.WriteLine(
-                        "Analysis store not found. Pass --analysis <Casper5.Logigram1Analysis.pds> or the store folder containing Logigram1Analysis.0000.");
+                        "Analysis store not found: " + analysisAttempted
+                        + ". Pass --analysis <path.pds|storeDir> or the store folder containing Logigram1Analysis.0000.");
                     return 1;
                 }
 
@@ -142,13 +169,14 @@ namespace OpenLogigramPsiStudio
 
                 BuildCombinedDataset(
                     casperPds, analysisStoreRoot, gazeHitsStoreRoot, postProcessStoreRoot, combinedPds, pretest);
-                EnsureLayoutSelected(layoutName);
 
                 if (noLaunch)
                 {
                     Console.WriteLine("Wrote combined dataset (launch skipped).");
                     return 0;
                 }
+
+                EnsureLayoutSelected(layoutName);
 
                 if (!File.Exists(psiStudioExe))
                 {
@@ -480,6 +508,19 @@ namespace OpenLogigramPsiStudio
 
             doc.Save(settingsPath);
             Console.WriteLine("PsiStudio layout set to '" + layoutName + "'.");
+        }
+
+        private static bool SamePath(string left, string right)
+        {
+            if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+            {
+                return false;
+            }
+
+            return string.Equals(
+                Path.GetFullPath(left),
+                Path.GetFullPath(right),
+                StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool HasFlag(string[] args, string name)

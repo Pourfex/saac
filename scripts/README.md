@@ -47,8 +47,8 @@ Related tools:
 | Script / app | Role |
 |--------------|------|
 | `Run-Logigram1.ps1` | Orchestrator |
-| `Open-LogigramPsiStudio.ps1` | Thin wrapper → `-Steps Open` |
-| `Applications/OpenLogigramPsiStudio/` | Builds `Casper5.WithLogigram1.pds` + launches PsiStudio |
+| `Open-LogigramPsiStudio.ps1` | Thin wrapper → `-Steps Open` (forwards `-PreTest`/`-Session`) |
+| `Applications/OpenLogigramPsiStudio/` | Builds always-unscoped `Casper5.WithLogigram1.pds` (keeps the chosen session; GazeHits/PostProcess optional) + launches PsiStudio |
 | `Applications/DelayedStreamCopy/` | `DelayVideo`: delayed `PostProcess` copy of `FullScreen` |
 
 ## Setup-DevSymlinks.ps1
