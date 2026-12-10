@@ -90,6 +90,75 @@ namespace OpenLogigramPsiStudio.Tests
             StringAssert.Contains(output, "PsiStudio layout set to '" + layoutName + "'.");
         }
 
+        [TestMethod]
+        public void EnsureLayoutSelected_PresentLayoutWithoutSettings_WarnsWithoutClaimingSuccess()
+        {
+            string layoutsDirectory = Path.Combine(this.tempDocuments, "PsiStudio", "Layouts");
+            Directory.CreateDirectory(layoutsDirectory);
+            File.WriteAllText(Path.Combine(layoutsDirectory, "Logigram.plo"), "{}");
+
+            bool selected = CaptureOutput(
+                () => Program.EnsureLayoutSelected("Logigram", this.tempDocuments, "TestMachine"),
+                out string output);
+
+            Assert.IsFalse(selected);
+            StringAssert.Contains(output, "Warning: PsiStudioSettings.xml not found; cannot pre-select layout.");
+            AssertNoSelectionClaim(output);
+        }
+
+        [TestMethod]
+        public void EnsureLayoutSelected_NullDefaults_MissingLayoutWarnsUnderCurrentDocuments()
+        {
+            string layoutName = "Missing-" + Guid.NewGuid().ToString("N");
+            string expectedPath = Path.GetFullPath(
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                    "PsiStudio",
+                    "Layouts",
+                    layoutName + ".plo"));
+
+            bool selected = CaptureOutput(
+                () => Program.EnsureLayoutSelected(layoutName, null, null),
+                out string output);
+
+            Assert.IsFalse(selected);
+            StringAssert.Contains(output, expectedPath);
+            AssertNoSelectionClaim(output);
+        }
+
+        [TestMethod]
+        public void EnsureLayoutSelected_NullMachineName_UsesEnvironmentMachineName()
+        {
+            string layoutsDirectory = Path.Combine(this.tempDocuments, "PsiStudio", "Layouts");
+            Directory.CreateDirectory(layoutsDirectory);
+            File.WriteAllText(Path.Combine(layoutsDirectory, "Logigram.plo"), "{}");
+
+            string settingsDirectory = Path.Combine(
+                this.tempDocuments,
+                "PsiStudio",
+                "Settings",
+                Environment.MachineName);
+            Directory.CreateDirectory(settingsDirectory);
+            string settingsPath = Path.Combine(settingsDirectory, "PsiStudioSettings.xml");
+            new XDocument(new XElement("PsiStudioSettings")).Save(settingsPath);
+
+            bool selected = CaptureOutput(
+                () => Program.EnsureLayoutSelected("Logigram", this.tempDocuments, null),
+                out string output);
+
+            Assert.IsTrue(selected, output);
+            Assert.AreEqual(
+                "Logigram",
+                XDocument.Load(settingsPath).Root?.Element("MostRecentlyUsedLayoutName")?.Value);
+        }
+
+        private static void AssertNoSelectionClaim(string output)
+        {
+            Assert.IsFalse(
+                output.IndexOf("layout set to", StringComparison.OrdinalIgnoreCase) >= 0,
+                "A failed selection must not produce the success message.");
+        }
+
         private static bool CaptureOutput(Func<bool> action, out string output)
         {
             TextWriter originalOut = Console.Out;

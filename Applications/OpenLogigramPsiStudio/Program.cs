@@ -176,7 +176,7 @@ namespace OpenLogigramPsiStudio
                     return 0;
                 }
 
-                EnsureLayoutSelected(layoutName);
+                bool layoutSelected = EnsureLayoutSelected(layoutName);
 
                 if (!File.Exists(psiStudioExe))
                 {
@@ -185,7 +185,10 @@ namespace OpenLogigramPsiStudio
                     return 1;
                 }
 
-                Console.WriteLine("Launching PsiStudio with layout '" + layoutName + "' …");
+                Console.WriteLine(
+                    layoutSelected
+                        ? "Launching PsiStudio with layout '" + layoutName + "' …"
+                        : "Launching PsiStudio with its current layout (requested layout '" + layoutName + "' was not selected) …");
 
                 // WorkingDirectory must be PsiStudio's bin folder. If cwd stays on saac (Run-Logigram1),
                 // PluginMap resolves bare names like Microsoft.Psi.Visualization.Windows.dll under saac,
@@ -502,6 +505,7 @@ namespace OpenLogigramPsiStudio
             XElement root = doc.Root;
             if (root == null)
             {
+                Console.WriteLine("Warning: PsiStudioSettings.xml has no root element; cannot pre-select layout.");
                 return false;
             }
 
