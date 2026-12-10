@@ -502,7 +502,11 @@ namespace Visualizations.Tests
         [TestMethod]
         public void LogigramGraph_DualScrub_OnlyMatchingPersonHighlights()
         {
-            var visualization = new LogigramGraphVisualizationObject { BatteryId = 4 };
+            var visualization = new LogigramGraphVisualizationObject
+            {
+                FollowCursorBattery = false,
+                BatteryId = 4,
+            };
             DateTime now = DateTime.UtcNow;
 
             visualization.SetCurrentValue(
@@ -632,7 +636,9 @@ namespace Visualizations.Tests
             Assert.IsFalse(LogigramGraphVisualizationObject.IsTerminalCHighlightedFromOutcome(null, underViewBatteryId: 1, personId: 1));
 
             var visualization = new LogigramGraphVisualizationObject();
-            StringAssert.Contains(visualization.DisplayText, LogigramGraphVisualizationObject.EmptyDisplayText);
+            Assert.AreEqual(LogigramGraphVisualizationObject.EmptyDisplayText, visualization.DisplayText);
+            Assert.IsFalse(visualization.DisplayText.IndexOf("Battery 0", StringComparison.Ordinal) >= 0);
+            Assert.AreEqual("under view: (none)", visualization.UnderViewBatteryLabel);
             Assert.IsFalse(visualization.IsPerson1Node1Highlighted);
             Assert.IsFalse(visualization.IsPerson2Node1Highlighted);
             Assert.IsFalse(visualization.IsPerson1TerminalCHighlighted);
@@ -668,7 +674,11 @@ namespace Visualizations.Tests
                     underViewBatteryId: 3,
                     personId: 1));
 
-            var visualization = new LogigramGraphVisualizationObject { BatteryId = 3 };
+            var visualization = new LogigramGraphVisualizationObject
+            {
+                FollowCursorBattery = false,
+                BatteryId = 3,
+            };
             visualization.SetCurrentOutcome(
                 new LogigramOutcome { Regulation = LogigramRegulation.Gamma, BatteryId = 3, PersonId = 1 });
             Assert.IsTrue(visualization.IsPerson1TerminalCHighlighted);
@@ -691,7 +701,11 @@ namespace Visualizations.Tests
         [TestMethod]
         public void LogigramGraph_SetCurrentValue_UpdatesHighlightsAndKeepsOtherPerson()
         {
-            var visualization = new LogigramGraphVisualizationObject { BatteryId = 2 };
+            var visualization = new LogigramGraphVisualizationObject
+            {
+                FollowCursorBattery = false,
+                BatteryId = 2,
+            };
             DateTime now = DateTime.UtcNow;
 
             visualization.SetCurrentValue(
@@ -830,6 +844,246 @@ namespace Visualizations.Tests
             Assert.IsFalse(visualization.IsPerson2PressSameHighlighted);
             Assert.IsFalse(visualization.IsPerson1IdleHighlighted);
             Assert.IsFalse(visualization.IsPerson2IdleHighlighted);
+        }
+
+        [TestMethod]
+        public void LogigramGraph_DefaultFocus_IsAuto()
+        {
+            var visualization = new LogigramGraphVisualizationObject();
+            Assert.IsTrue(visualization.FollowCursorBattery);
+            Assert.AreEqual(LogigramGraphVisualizationObject.AutoBatteryFocusLabel, visualization.SelectedBatteryFocus);
+            Assert.AreEqual(0, visualization.EffectiveBatteryId);
+            Assert.IsFalse(visualization.HasAutoTarget);
+            CollectionAssert.Contains(
+                visualization.BatteryFocusOptions.ToList(),
+                LogigramGraphVisualizationObject.AutoBatteryFocusLabel);
+        }
+
+        [TestMethod]
+        public void LogigramGraph_AutoFollow_TracksCursorBatteryAndHighlights()
+        {
+            var visualization = new LogigramGraphVisualizationObject();
+            DateTime now = DateTime.UtcNow;
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-1: hit", BatteryId = 5, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+
+            Assert.IsTrue(visualization.FollowCursorBattery);
+            Assert.AreEqual(1, visualization.BatteryId);
+            Assert.AreEqual(5, visualization.EffectiveBatteryId);
+            Assert.IsTrue(visualization.HasAutoTarget);
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+            StringAssert.Contains(visualization.DisplayText, "Battery 5");
+            StringAssert.Contains(visualization.Person1DisplayText, "node-1: hit");
+            Assert.AreEqual("under view: 5", visualization.UnderViewBatteryLabel);
+            CollectionAssert.Contains(visualization.BatteryFocusOptions.ToList(), "5");
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-2: next", BatteryId = 8, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+
+            Assert.AreEqual(1, visualization.BatteryId);
+            Assert.AreEqual(8, visualization.EffectiveBatteryId);
+            Assert.IsTrue(visualization.IsPerson1Node2Highlighted);
+            Assert.IsFalse(visualization.IsPerson1Node1Highlighted);
+            StringAssert.Contains(visualization.DisplayText, "Battery 8");
+            StringAssert.Contains(visualization.Person1DisplayText, "node-2: next");
+            CollectionAssert.Contains(visualization.BatteryFocusOptions.ToList(), "8");
+        }
+
+        [TestMethod]
+        public void LogigramGraph_AutoFollow_OutcomeGamma_LightsTerminalC_ClearsOnBatterySwitch()
+        {
+            var visualization = new LogigramGraphVisualizationObject();
+            DateTime now = DateTime.UtcNow;
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-3: leave", BatteryId = 5, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.AreEqual(1, visualization.BatteryId);
+            Assert.AreEqual(5, visualization.EffectiveBatteryId);
+            StringAssert.Contains(visualization.DisplayText, "Battery 5");
+            StringAssert.Contains(visualization.Person1DisplayText, "node-3: leave");
+
+            visualization.SetCurrentOutcome(
+                new LogigramOutcome { Regulation = LogigramRegulation.Gamma, BatteryId = 5, PersonId = 1 });
+            Assert.IsTrue(visualization.IsPerson1TerminalCHighlighted);
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-1: next", BatteryId = 7, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.AreEqual(1, visualization.BatteryId);
+            Assert.AreEqual(7, visualization.EffectiveBatteryId);
+            Assert.IsFalse(visualization.IsPerson1TerminalCHighlighted);
+            StringAssert.Contains(visualization.DisplayText, "Battery 7");
+            StringAssert.Contains(visualization.Person1DisplayText, "node-1: next");
+        }
+
+        [TestMethod]
+        public void LogigramGraph_AutoNoTarget_HonestEmpty_RejectsUnsetBatteryZero()
+        {
+            var visualization = new LogigramGraphVisualizationObject();
+            Assert.AreEqual(0, visualization.EffectiveBatteryId);
+            Assert.AreEqual(LogigramGraphVisualizationObject.EmptyDisplayText, visualization.DisplayText);
+            Assert.AreEqual(
+                "P1: " + LogigramGraphVisualizationObject.EmptyDisplayText,
+                visualization.Person1DisplayText);
+            Assert.AreEqual("under view: (none)", visualization.UnderViewBatteryLabel);
+            Assert.IsFalse(visualization.DisplayText.IndexOf("Battery 0", StringComparison.Ordinal) >= 0);
+
+            DateTime now = DateTime.UtcNow;
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-1: unset", BatteryId = 0, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.AreEqual(0, visualization.EffectiveBatteryId);
+            Assert.IsFalse(visualization.HasAutoTarget);
+            Assert.IsFalse(visualization.IsPerson1Node1Highlighted);
+            Assert.AreEqual(LogigramGraphVisualizationObject.EmptyDisplayText, visualization.DisplayText);
+            Assert.IsFalse(visualization.DisplayText.IndexOf("Battery 0", StringComparison.Ordinal) >= 0);
+
+            visualization.FollowCursorBattery = false;
+            Assert.AreEqual(0, visualization.BatteryId);
+            Assert.AreEqual(0, visualization.EffectiveBatteryId);
+            Assert.AreEqual(LogigramGraphVisualizationObject.EmptyDisplayText, visualization.DisplayText);
+        }
+
+        [TestMethod]
+        public void LogigramGraph_AutoFollow_MissingOrUnsetBattery_KeepsLastClearTarget_NoInvent()
+        {
+            var visualization = new LogigramGraphVisualizationObject();
+            DateTime now = DateTime.UtcNow;
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-1: hit", BatteryId = 4, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.AreEqual(4, visualization.EffectiveBatteryId);
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+
+            // Gap / no cursor value: keep last clear auto target; holds stay timeline-tied.
+            visualization.SetCurrentValue(null);
+            Assert.AreEqual(4, visualization.EffectiveBatteryId);
+            Assert.IsTrue(visualization.HasAutoTarget);
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+
+            // Unset BatteryId (0): do not invent; keep last clear target.
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-2: unset", BatteryId = 0, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.AreEqual(4, visualization.EffectiveBatteryId);
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+            Assert.IsFalse(visualization.IsPerson1Node2Highlighted);
+
+            // Leaving auto with a clear target pins that Battery (not default 1).
+            visualization.FollowCursorBattery = false;
+            Assert.AreEqual(4, visualization.BatteryId);
+            Assert.AreEqual(4, visualization.EffectiveBatteryId);
+        }
+
+        [TestMethod]
+        public void LogigramGraph_PinIsolation_OtherBatteryDoesNotOverwrite()
+        {
+            var visualization = new LogigramGraphVisualizationObject();
+            visualization.SelectedBatteryFocus = "2";
+            Assert.IsFalse(visualization.FollowCursorBattery);
+            Assert.AreEqual(2, visualization.BatteryId);
+            Assert.AreEqual(2, visualization.EffectiveBatteryId);
+            Assert.AreEqual("2", visualization.SelectedBatteryFocus);
+
+            DateTime now = DateTime.UtcNow;
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-1: pinned", BatteryId = 2, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-3: other", BatteryId = 9, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.AreEqual(2, visualization.EffectiveBatteryId);
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+            Assert.IsFalse(visualization.IsPerson1Node3Highlighted);
+            StringAssert.Contains(visualization.Person1DisplayText, "node-1: pinned");
+        }
+
+        [TestMethod]
+        public void LogigramGraph_Picker_SwitchAutoToPinClearsCrossBatteryHolds()
+        {
+            var visualization = new LogigramGraphVisualizationObject();
+            DateTime now = DateTime.UtcNow;
+
+            visualization.SetCurrentValue(
+                new Message<LogigramState>(
+                    new LogigramState { Status = "node-1: auto", BatteryId = 6, PersonId = 1 },
+                    now,
+                    now,
+                    0,
+                    0));
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+
+            visualization.SelectedBatteryFocus = "3";
+            Assert.IsFalse(visualization.FollowCursorBattery);
+            Assert.AreEqual(3, visualization.EffectiveBatteryId);
+            Assert.IsFalse(visualization.IsPerson1Node1Highlighted);
+            StringAssert.Contains(visualization.Person1DisplayText, LogigramGraphVisualizationObject.EmptyDisplayText);
+
+            visualization.SelectedBatteryFocus = LogigramGraphVisualizationObject.AutoBatteryFocusLabel;
+            Assert.IsTrue(visualization.FollowCursorBattery);
+            // Last clear auto target is retained across pin round-trip; cursor still Battery 6.
+            Assert.AreEqual(6, visualization.EffectiveBatteryId);
+            Assert.IsTrue(visualization.IsPerson1Node1Highlighted);
+        }
+
+        [TestMethod]
+        public void LogigramGraph_InPanelPicker_IsPresentInViewXaml()
+        {
+            string csprojDir = Path.GetDirectoryName(FindVisualizationsCsproj());
+            Assert.IsNotNull(csprojDir);
+            string xamlPath = Path.Combine(
+                csprojDir,
+                "src",
+                "Views",
+                "LogigramGraphVisualizationObjectView.xaml");
+            string xaml = File.ReadAllText(xamlPath);
+            StringAssert.Contains(xaml, "BatteryFocusOptions");
+            StringAssert.Contains(xaml, "SelectedBatteryFocus");
+            StringAssert.Contains(xaml, "UnderViewBatteryLabel");
+            StringAssert.Contains(xaml, "ComboBox");
         }
 
         [TestMethod]

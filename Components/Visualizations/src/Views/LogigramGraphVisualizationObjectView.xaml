@@ -14,6 +14,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -21,12 +22,31 @@
             <TextBlock Text="{Binding Name}" FontWeight="Bold" />
         </Border>
 
-        <Border Grid.Row="1" Padding="5,2,0,4">
+        <!-- In-panel Battery picker: auto (follow cursor) or pin a BatteryId — one Graph, not Instant tile grids -->
+        <Border Grid.Row="1" Padding="5,4,5,2">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Battery"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0"
+                           Foreground="#555555" />
+                <ComboBox Width="120"
+                          MinHeight="22"
+                          VerticalAlignment="Center"
+                          ItemsSource="{Binding BatteryFocusOptions}"
+                          SelectedItem="{Binding SelectedBatteryFocus, Mode=TwoWay}" />
+                <TextBlock Text="{Binding UnderViewBatteryLabel, Mode=OneWay}"
+                           VerticalAlignment="Center"
+                           Margin="12,0,0,0"
+                           Foreground="#777777" />
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="2" Padding="5,2,0,4">
             <TextBlock Text="{Binding DisplayText, Mode=OneWay}" TextWrapping="Wrap" />
         </Border>
 
         <!-- Person 1 skeleton (yellow highlights): Idle | Entry | Gazed | Not-gazed | Press-same | 1→2→3→C -->
-        <Border Grid.Row="2" Padding="8,4,8,4">
+        <Border Grid.Row="3" Padding="8,4,8,4">
             <StackPanel>
                 <TextBlock Text="{Binding Person1DisplayText, Mode=OneWay}" Margin="0,0,0,4" Foreground="#555555" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
@@ -230,7 +250,7 @@
         </Border>
 
         <!-- Person 2 skeleton (orange highlights): Idle | Entry | Gazed | Not-gazed | Press-same | 1→2→3→C -->
-        <Border Grid.Row="3" Padding="8,4,8,8">
+        <Border Grid.Row="4" Padding="8,4,8,8">
             <StackPanel>
                 <TextBlock Text="{Binding Person2DisplayText, Mode=OneWay}" Margin="0,0,0,4" Foreground="#555555" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Top">

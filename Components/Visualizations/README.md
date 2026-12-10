@@ -23,9 +23,15 @@ The **Logigram State** visualization object binds to the contracts type `SAAC.Lo
 The **Logigram Outcome** visualization object binds to `SAAC.Logigram1.LogigramOutcome` on stream `Logigram1.Outcome`. Same Additional Assemblies load as State. At the playhead it shows the AD-10 regulation label + `BatteryId` + `PersonId` (or `no outcome` / `absent` when missing) — never invents Alpha|Beta|Gamma. `LogigramOutcome.ToString()` also feeds the built-in **Visualize as Messages** legend when you Show/Hide Legend and scrub onto a message.
 
 ## Logigram Graph
-The **Logigram Graph** visualization object is a Canvas Gamma-path node map for **one Battery under view** with **two stacked skeletons** (ONE_PANEL_TWO_SKELETONS): person 1 (**yellow** `#FFCC00`) and person 2 (**orange** `#E87A2E`). Bind it from the `Logigram1.State` stream (contracts type `LogigramState`); set the panel property **BatteryId** (default `1`). Add one Graph panel per Battery and set each BatteryId. Status line starts with `Battery N | P1: … | P2: …`. While scrubbing, the panel **holds the last State/Outcome per PersonId for that Battery at or before the playhead** (other-Battery / other-person cursor values do not overwrite the other row). Rewinding earlier than a held message clears that person’s hold. Terminal **C** lights only for Gamma with matching BatteryId **and** PersonId. Same Additional Assemblies path: `build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll`.
+The **Logigram Graph** visualization object is a Canvas Gamma-path + AlphaBeta node map for **one Battery under view** with **two stacked skeletons** (ONE_PANEL_TWO_SKELETONS): person 1 (**yellow** `#FFCC00`) and person 2 (**orange** `#E87A2E`). Bind it from the `Logigram1.State` stream (contracts type `LogigramState`). Use **one Graph panel + the in-panel Battery picker** — not an Instant Battery tile grid and not one Graph per Battery.
 
-**How to add:** right-click stream `Logigram1.State` → visualize as **Logigram Graph** (not only Outcome). Save the Logigram layout after adding panels.
+**Battery focus (in-panel picker):**
+- **`auto`** (default) — follows the BatteryId of the State message under the cursor. Missing / unset BatteryId keeps the last clear auto target (honest empty when none yet — never invents a Battery).
+- **Pin a BatteryId** — choose a specific id in the picker (or set **Follow Cursor Battery** = false and **BatteryId** in the property grid). Other-Battery cursor messages do not overwrite holds.
+
+Status line starts with `Battery N | P1: … | P2: …`. While scrubbing, the panel **holds the last State/Outcome per PersonId for the effective Battery at or before the playhead**. Rewinding earlier than a held message clears that person’s hold. Terminal **C** lights only for Gamma with matching BatteryId **and** PersonId. Same Additional Assemblies path: `build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll`.
+
+**How to add:** right-click stream `Logigram1.State` → visualize as **Logigram Graph** (not only Outcome). Use the Battery picker for multi-Battery sessions. Save the Logigram layout after adding the panel.
 
 **Important:** re-run analysis after Story 3.5 PersonId stamping — old Datasets lack `PersonId` and will not dual-scrub correctly.
 

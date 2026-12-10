@@ -45,7 +45,7 @@
 - Gamma cycle per `(BatteryId, PersonId)`: node-1 (module create) → 2s window **from create** → door closed + Select/Validation in window = node-2 **reset, no Gamma**; else leave `GeneratorArea` + (door closed or hand-near Generateur AABB) = node-3 → Gamma (C) via Outcome writer only. Side-keyed topics; FANOUT_BOTH on new Module status id.
 - Analysis must OT-merge the Gamma topic union (`GammaPathTopicOrdering`) before the FSM — never rely on multi-importer delivery order.
 - Battery scopes = Spawn→Finish FIFO in Analysis; never invent Battery keys.
-- Visualizations bind `Logigram1` contracts only — never reference `Logigram1.Logic`. Honest empty labels when nothing at playhead; one Graph panel per Battery (P1 yellow / P2 orange). Status prefixes `node-1:` / `node-2:` / `node-3:` are the parse contract.
+- Visualizations bind `Logigram1` contracts only — never reference `Logigram1.Logic`. Honest empty labels when nothing at playhead; one Logigram Graph + in-panel Battery picker (`auto` follows cursor Battery, or pin a BatteryId — not Instant Battery tile grids); P1 yellow / P2 orange. Status prefixes `node-1:` / `node-2:` / `node-3:` are the parse contract.
 
 ## Known pitfalls
 
