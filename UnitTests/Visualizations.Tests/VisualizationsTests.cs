@@ -198,6 +198,222 @@ namespace Visualizations.Tests
         }
 
         [TestMethod]
+        public void EventFeedVisualizationObject_HasExpectedAttributeAndPrimaryType()
+        {
+            VisualizationObjectAttribute attribute = typeof(EventFeedVisualizationObject)
+                .GetCustomAttribute<VisualizationObjectAttribute>();
+            Type baseType = typeof(EventFeedVisualizationObject).BaseType;
+
+            Assert.IsNotNull(attribute);
+            Assert.AreEqual("Event Feed", attribute.CommandText);
+            Assert.IsNotNull(baseType);
+            Assert.IsTrue(baseType.IsGenericType);
+            Assert.AreEqual(typeof(StreamValueVisualizationObject<>), baseType.GetGenericTypeDefinition());
+            Assert.AreEqual(typeof(ValueTuple<int, string>), baseType.GetGenericArguments()[0]);
+            Assert.IsTrue(EventFeedVisualizationObject.IsModuleStatusStream("Module status"));
+            Assert.IsFalse(EventFeedVisualizationObject.IsModuleStatusStream("module status"));
+            Assert.IsFalse(EventFeedVisualizationObject.IsModuleStatusStream("Module status "));
+            Assert.IsFalse(EventFeedVisualizationObject.IsModuleStatusStream("Other status"));
+        }
+
+        [TestMethod]
+        public void EventFeed_StarterRows_UseExactCasperNamesAndExtensibleRowModel()
+        {
+            CollectionAssert.AreEqual(
+                new[] { "Module status", "M1-Validation", "M2-Validation" },
+                EventFeedVisualizationObject.StarterTopics);
+
+            var visualization = new EventFeedVisualizationObject();
+            CollectionAssert.AreEqual(
+                EventFeedVisualizationObject.StarterTopics,
+                visualization.Rows.Select(row => row.TopicName).ToArray());
+            Assert.IsTrue(visualization.Rows.All(row =>
+                row.DisplayText == EventFeedRow.MissingTopicDisplayText));
+
+            string csprojDir = Path.GetDirectoryName(FindVisualizationsCsproj());
+            Assert.IsNotNull(csprojDir);
+            string xamlPath = Path.Combine(
+                csprojDir,
+                "src",
+                "Views",
+                "EventFeedVisualizationObjectView.xaml");
+            string xaml = File.ReadAllText(xamlPath);
+            StringAssert.Contains(xaml, "ItemsSource=\"{Binding Rows}\"");
+            StringAssert.Contains(xaml, "Text=\"{Binding TopicName}\"");
+            StringAssert.Contains(xaml, "Text=\"{Binding DisplayText}\"");
+        }
+
+        [TestMethod]
+        public void EventFeed_AllPresent_ShowsRawModuleAndValidationValues()
+        {
+            var visualization = new EventFeedVisualizationObject();
+            DateTime now = DateTime.UtcNow;
+
+            visualization.SetCurrentValue(
+                new Message<ValueTuple<int, string>>(
+                    new ValueTuple<int, string>(17, "Ready"),
+                    now,
+                    now,
+                    0,
+                    0));
+            visualization.SetCurrentValidation(EventFeedVisualizationObject.M1ValidationTopicName, true);
+            visualization.SetCurrentValidation(EventFeedVisualizationObject.M2ValidationTopicName, false);
+
+            Assert.AreEqual(
+                "id=17; status=Ready",
+                visualization.Rows.Single(row =>
+                    row.TopicName == EventFeedVisualizationObject.ModuleStatusTopicName).DisplayText);
+            Assert.AreEqual(
+                "true",
+                visualization.Rows.Single(row =>
+                    row.TopicName == EventFeedVisualizationObject.M1ValidationTopicName).DisplayText);
+            Assert.AreEqual(
+                "false",
+                visualization.Rows.Single(row =>
+                    row.TopicName == EventFeedVisualizationObject.M2ValidationTopicName).DisplayText);
+        }
+
+        [TestMethod]
+        public void EventFeed_MissingCompanion_StaysHonestWhileOtherRowsUpdate()
+        {
+            var visualization = new EventFeedVisualizationObject();
+            visualization.SetCurrentValidation(EventFeedVisualizationObject.M1ValidationTopicName, true);
+
+            EventFeedRow m1 = visualization.Rows.Single(row =>
+                row.TopicName == EventFeedVisualizationObject.M1ValidationTopicName);
+            EventFeedRow m2 = visualization.Rows.Single(row =>
+                row.TopicName == EventFeedVisualizationObject.M2ValidationTopicName);
+
+            Assert.AreEqual("true", m1.DisplayText);
+            Assert.IsTrue(m1.TopicAvailable);
+            Assert.AreEqual(EventFeedRow.MissingTopicDisplayText, m2.DisplayText);
+            Assert.IsFalse(m2.TopicAvailable);
+        }
+
+        [TestMethod]
+        public void EventFeed_WrongPrimaryPartition_SearchesSameStoreThenAnyPartition()
+        {
+            var partitions = new[]
+            {
+                Tuple.Create("Unrelated", @"C:\stores\other", "OtherStore"),
+                Tuple.Create("CasperAlias", @"C:\stores\casper", "Casper"),
+                Tuple.Create("Fallback", @"C:\stores\fallback", "FallbackStore"),
+                Tuple.Create("CasperPrimary", @"C:\stores\casper", "Casper"),
+            };
+
+            IReadOnlyList<string> order = EventFeedVisualizationObject.GetCompanionPartitionSearchOrder(
+                primaryPartitionName: "CasperPrimary",
+                primaryStorePath: @"C:\stores\casper",
+                primaryStoreName: "Casper",
+                partitions);
+
+            CollectionAssert.AreEqual(
+                new[] { "CasperPrimary", "CasperAlias", "Unrelated", "Fallback" },
+                order.ToArray());
+        }
+
+        [TestMethod]
+        public void EventFeed_CursorGap_HoldsAtOrBeforeAndClearsOnRewind()
+        {
+            DateTime eventTime = new DateTime(2026, 1, 1, 12, 0, 10, DateTimeKind.Utc);
+            DateTime heldTime;
+            bool heldValue;
+
+            bool hasValue = EventFeedVisualizationObject.HoldValueAtOrBefore(
+                dataAvailable: true,
+                cursorValue: true,
+                cursorMessageTime: eventTime,
+                playhead: eventTime,
+                previousHasValue: false,
+                previousValue: false,
+                previousHeldTime: DateTime.MinValue,
+                out heldValue,
+                out heldTime);
+            Assert.IsTrue(hasValue);
+            Assert.IsTrue(heldValue);
+            Assert.AreEqual(eventTime, heldTime);
+
+            hasValue = EventFeedVisualizationObject.HoldValueAtOrBefore(
+                dataAvailable: false,
+                cursorValue: false,
+                cursorMessageTime: DateTime.MinValue,
+                playhead: eventTime.AddSeconds(5),
+                previousHasValue: hasValue,
+                previousValue: heldValue,
+                previousHeldTime: heldTime,
+                out heldValue,
+                out heldTime);
+            Assert.IsTrue(hasValue);
+            Assert.IsTrue(heldValue);
+
+            hasValue = EventFeedVisualizationObject.HoldValueAtOrBefore(
+                dataAvailable: false,
+                cursorValue: false,
+                cursorMessageTime: DateTime.MinValue,
+                playhead: eventTime.AddTicks(-1),
+                previousHasValue: hasValue,
+                previousValue: heldValue,
+                previousHeldTime: heldTime,
+                out heldValue,
+                out heldTime);
+            Assert.IsFalse(hasValue);
+            Assert.AreEqual(DateTime.MinValue, heldTime);
+            Assert.AreEqual(
+                EventFeedRow.EmptyEventDisplayText,
+                EventFeedRow.FormatDisplayText(topicAvailable: true, hasValue: false, valueText: null));
+
+            var visualization = new EventFeedVisualizationObject();
+            visualization.SetCurrentValue(
+                new Message<ValueTuple<int, string>>(
+                    new ValueTuple<int, string>(23, "Ready"),
+                    eventTime,
+                    eventTime,
+                    0,
+                    0));
+            visualization.SetCurrentValidation(EventFeedVisualizationObject.M1ValidationTopicName, true);
+
+            EventFeedRow moduleRow = visualization.Rows.Single(row =>
+                row.TopicName == EventFeedVisualizationObject.ModuleStatusTopicName);
+            EventFeedRow m1Row = visualization.Rows.Single(row =>
+                row.TopicName == EventFeedVisualizationObject.M1ValidationTopicName);
+            EventFeedRow m2Row = visualization.Rows.Single(row =>
+                row.TopicName == EventFeedVisualizationObject.M2ValidationTopicName);
+            Assert.AreEqual("id=23; status=Ready", moduleRow.DisplayText);
+            Assert.AreEqual("true", m1Row.DisplayText);
+
+            visualization.SetCurrentValue(null);
+            visualization.SetCurrentValidation(EventFeedVisualizationObject.M1ValidationTopicName, null);
+
+            Assert.AreEqual(EventFeedRow.EmptyEventDisplayText, moduleRow.DisplayText);
+            Assert.AreEqual(EventFeedRow.EmptyEventDisplayText, m1Row.DisplayText);
+            Assert.IsTrue(moduleRow.TopicAvailable);
+            Assert.IsTrue(m1Row.TopicAvailable);
+            Assert.AreEqual(EventFeedRow.MissingTopicDisplayText, m2Row.DisplayText);
+            Assert.IsFalse(m2Row.TopicAvailable);
+        }
+
+        [TestMethod]
+        public void EventFeed_FutureCursorSample_IsNotFabricatedAtEarlierPlayhead()
+        {
+            DateTime eventTime = new DateTime(2026, 1, 1, 12, 0, 10, DateTimeKind.Utc);
+
+            bool hasValue = EventFeedVisualizationObject.HoldValueAtOrBefore(
+                dataAvailable: true,
+                cursorValue: new ValueTuple<int, string>(99, "future"),
+                cursorMessageTime: eventTime,
+                playhead: eventTime.AddTicks(-1),
+                previousHasValue: false,
+                previousValue: default(ValueTuple<int, string>),
+                previousHeldTime: DateTime.MinValue,
+                out ValueTuple<int, string> heldValue,
+                out DateTime heldTime);
+
+            Assert.IsFalse(hasValue);
+            Assert.AreEqual(default(ValueTuple<int, string>), heldValue);
+            Assert.AreEqual(DateTime.MinValue, heldTime);
+        }
+
+        [TestMethod]
         public void LogigramGraphVisualizationObject_HasVisualizationObjectAttribute()
         {
             VisualizationObjectAttribute attribute = typeof(LogigramGraphVisualizationObject)

@@ -35,6 +35,13 @@ Status line starts with `Battery N | P1: … | P2: …`. While scrubbing, the pa
 
 **Important:** re-run analysis after Story 3.5 PersonId stamping — old Datasets lack `PersonId` and will not dual-scrub correctly.
 
+## Event Feed
+The **Event Feed** is one Canvas Instant-at-cursor panel for the Casper starter trio. Right-click the exact `Module status` stream (`ValueTuple<int,string>`) in the Casper partition and choose **Event Feed**. The panel companion-subscribes to the exact `M1-Validation` and `M2-Validation` boolean streams, preferring the primary partition, then the same store, then any partition in the open Dataset.
+
+Each row shows the last persisted value at or before the navigator cursor and clears when rewound before its first message. A topic that is not present says `missing topic`; a present topic with no event at/before the cursor says `no event at/before cursor`. The panel never fabricates module ids or Validation values. Story 5.6 includes only these three rows; the row model is designed for later event-list expansion.
+
+Load the plugin from **Additional Assemblies** at `build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll`, restart PsiStudio, then add Event Feed from `Module status`. The panel requires no `Logigram1.Logic` assembly and does not persist a merged event stream.
+
 ## Visualizations of a group
 Two visualizations show a group of any number of participants from what the CollaborationIndices component stores: what the group did over the last window, and what it is doing at the instant of the cursor. They are distributed separately from this repository; section 8 of `docs/wiki/CollaborationIndices-Component.md` says which streams they read.
 
@@ -49,6 +56,7 @@ Two visualizations show a group of any number of participants from what the Coll
 * [Logigram State Visualization Object](src/VisualizationObjects/LogigramStateVisualizationObject.cs)
 * [Logigram Outcome Visualization Object](src/VisualizationObjects/LogigramOutcomeVisualizationObject.cs)
 * [Logigram Graph Visualization Object](src/VisualizationObjects/LogigramGraphVisualizationObject.cs)
+* [Event Feed Visualization Object](src/VisualizationObjects/EventFeedVisualizationObject.cs)
 * [Gaze Orientation Visualization Object](src/VisualizationObjects/GazeOrientationVisualizationObject.cs)
 * [Object Bound Visualization Object](src/VisualizationObjects/ObjectBoundVisualizationObject.cs)
 * [Position Orientation List Visualization Object](src/VisualizationObjects/PositionOrientationListVisualizationObject.cs)
