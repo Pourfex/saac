@@ -14,4 +14,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Psi.Data" Version="0.19.100.1-beta" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenLogigramPsiStudio.Tests" />
+  </ItemGroup>
 </Project>

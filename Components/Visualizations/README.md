@@ -42,6 +42,8 @@ Each row shows the last persisted value at or before the navigator cursor and cl
 
 Load the plugin from **Additional Assemblies** at `build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll`, restart PsiStudio, then add Event Feed from `Module status`. The panel requires no `Logigram1.Logic` assembly and does not persist a merged event stream.
 
+For the ready-to-install one-Graph + one-Event-Feed arrangement, copy [`Layouts/Logigram.plo`](../../Layouts/Logigram.plo) to `Documents\PsiStudio\Layouts\Logigram.plo`; full install and save-once instructions are in [`OpenLogigramPsiStudio`](../../Applications/OpenLogigramPsiStudio/README.md#install-the-analysis-layout-pack).
+
 ## Visualizations of a group
 Two visualizations show a group of any number of participants from what the CollaborationIndices component stores: what the group did over the last window, and what it is doing at the instant of the cursor. They are distributed separately from this repository; section 8 of `docs/wiki/CollaborationIndices-Component.md` says which streams they read.
 

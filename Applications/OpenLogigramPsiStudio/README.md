@@ -36,6 +36,40 @@ dotnet build Applications/OpenLogigramPsiStudio/OpenLogigramPsiStudio.csproj -c 
 
 The thin wrapper `scripts/Open-LogigramPsiStudio.ps1` forwards `-PreTest`/`-Session` into `Run-Logigram1.ps1 -Steps Open`.
 
-Save the **Logigram** layout once in PsiStudio (Layouts → save as `Logigram`) if the `.plo` is missing.
+## Install the analysis layout pack
+
+The committed [`Layouts/Logigram.plo`](../../Layouts/Logigram.plo) contains exactly two live surfaces:
+
+- one **Logigram Graph** bound to `Logigram1Analysis` / `Logigram1.State`, with the in-panel Battery picker in `auto` mode;
+- one **Event Feed** bound to `Server` / `Module status`, with companion `M1-Validation` and `M2-Validation` subscriptions.
+
+Before launching PsiStudio, add this plugin under **Settings → Additional Assemblies** and restart PsiStudio:
+
+```text
+<saac>\build\bin\Components\Visualizations\x64\Debug\net48\Visualizations.dll
+```
+
+Install the pack from the `saac` root:
+
+```powershell
+$layouts = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PsiStudio\Layouts'
+New-Item -ItemType Directory -Force $layouts | Out-Null
+Copy-Item .\Layouts\Logigram.plo (Join-Path $layouts 'Logigram.plo') -Force
+```
+
+The expected installed path is the current user's full
+`Documents\PsiStudio\Layouts\Logigram.plo` path. `Open`, `Run-Logigram1.ps1 -Layout`,
+and `Open-LogigramPsiStudio.exe --layout` all select the requested name through
+PsiStudio's `MostRecentlyUsedLayoutName`. If the corresponding `.plo` is absent, the launcher
+prints its full expected path and leaves PsiStudio on its last layout; it does not claim success.
+
+### Save-once fallback
+
+If the installed file is missing or you intentionally maintain a customized layout:
+
+1. Load `Visualizations.dll` through **Additional Assemblies** and restart PsiStudio.
+2. Add **one** `Logigram Graph` from `Logigram1Analysis` / `Logigram1.State`; leave **Follow Cursor Battery** enabled. Do not create per-Battery Graph tiles.
+3. Add **one** `Event Feed` from `Server` / `Module status`; it discovers `M1-Validation` and `M2-Validation`.
+4. Choose **Layouts → Save As**, using `Logigram` (or the same custom name passed to `-Layout` / `--layout`).
 
 The launcher sets PsiStudio’s working directory to its own `bin` folder so built-in plugins (`Microsoft.Psi.Visualization.Windows.dll`, etc.) load. Launching PsiStudio with cwd under `saac/` makes those assemblies miss and right-click **Visualize** crash (`NullReferenceException` in `InsertCustomAdapters`).

@@ -48,6 +48,13 @@ Useful variants:
 
 **ScrubDelaySec** (signed seconds): shifts persisted `Logigram1.State` / `Logigram1.Outcome` and the single `Spike42.GazeHit` stream for video sync. `-GazeDelaySec` is an alias when `-ScrubDelaySec` is left at 0. Re-run Analysis/GazeHits to apply a new delay.
 
+**Analysis layout:** `-Layout` defaults to `Logigram`. Install `Layouts/Logigram.plo` as
+`Documents\PsiStudio\Layouts\Logigram.plo` after loading
+`build/bin/Components/Visualizations/x64/Debug/net48/Visualizations.dll` through PsiStudio
+**Additional Assemblies**. The pack contains one auto/pin Logigram Graph and one Event Feed.
+Missing or custom layouts can be recreated with those same two panels and saved once under the
+name passed to `-Layout`; see `Applications/OpenLogigramPsiStudio/README.md`.
+
 Related tools:
 
 | Script / app | Role |

@@ -460,10 +460,20 @@ namespace OpenLogigramPsiStudio
             return null;
         }
 
-        private static void EnsureLayoutSelected(string layoutName)
+        /// <summary>
+        /// Selects an installed PsiStudio layout through the per-machine settings file.
+        /// </summary>
+        /// <param name="layoutName">Layout file name without the <c>.plo</c> extension.</param>
+        /// <param name="documentsPath">Documents root override for tests, or null for the current user.</param>
+        /// <param name="machineName">Settings machine-name override for tests, or null for this machine.</param>
+        /// <returns>True when the layout exists and the MRU setting was updated; otherwise false.</returns>
+        internal static bool EnsureLayoutSelected(
+            string layoutName,
+            string documentsPath = null,
+            string machineName = null)
         {
             string layoutsDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                documentsPath ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 "PsiStudio",
                 "Layouts");
             string layoutFile = Path.Combine(layoutsDir, layoutName + ".plo");
@@ -471,28 +481,28 @@ namespace OpenLogigramPsiStudio
             {
                 Console.WriteLine(
                     "Warning: layout '" + layoutName + "' not found at " + layoutFile
-                    + ". PsiStudio will open with its last layout; create/save a layout named '"
+                    + ". PsiStudio will open with its last layout; install the layout pack or create/save a layout named '"
                     + layoutName + "' in PsiStudio once.");
-                return;
+                return false;
             }
 
             string settingsDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                documentsPath ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 "PsiStudio",
                 "Settings",
-                Environment.MachineName);
+                machineName ?? Environment.MachineName);
             string settingsPath = Path.Combine(settingsDir, "PsiStudioSettings.xml");
             if (!File.Exists(settingsPath))
             {
                 Console.WriteLine("Warning: PsiStudioSettings.xml not found; cannot pre-select layout.");
-                return;
+                return false;
             }
 
             XDocument doc = XDocument.Load(settingsPath);
             XElement root = doc.Root;
             if (root == null)
             {
-                return;
+                return false;
             }
 
             XElement layoutNode = root.Element("MostRecentlyUsedLayoutName");
@@ -508,6 +518,7 @@ namespace OpenLogigramPsiStudio
 
             doc.Save(settingsPath);
             Console.WriteLine("PsiStudio layout set to '" + layoutName + "'.");
+            return true;
         }
 
         private static bool SamePath(string left, string right)

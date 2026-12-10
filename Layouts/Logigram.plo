@@ -1,0 +1,79 @@
+{"LayoutVersion":5.0,"Layout":{
+  "$id":"1",
+  "Panels":[
+    {
+      "$id":"2",
+      "$type":"Microsoft.Psi.Visualization.VisualizationPanels.InstantVisualizationContainer, Microsoft.Psi.Visualization.Windows",
+      "Panels":[
+        {
+          "$id":"3",
+          "$type":"Microsoft.Psi.Visualization.VisualizationPanels.CanvasVisualizationPanel, Microsoft.Psi.Visualization.Windows",
+          "CompatiblePanelTypes":[1],
+          "DefaultCursorEpsilonNegMs":500,
+          "DefaultCursorEpsilonPosMs":0,
+          "RelativeWidth":60,
+          "Name":"Logigram Graph",
+          "Visible":true,
+          "Height":700.0,
+          "BackgroundColor":"#FF252526",
+          "VisualizationObjects":[
+            {
+              "$id":"4",
+              "$type":"SAAC.Visualizations.LogigramGraphVisualizationObject, Visualizations",
+              "FollowCursorBattery":true,
+              "BatteryId":0,
+              "StreamBinding":{
+                "$id":"5",
+                "PartitionName":"Logigram1Analysis",
+                "SourceStreamName":"Logigram1.State",
+                "StreamName":"Logigram1.State",
+                "VisualizerStreamAdapterArguments":[],
+                "VisualizerSummarizerArguments":[]
+              },
+              "Name":"Logigram Graph — Logigram1.State",
+              "Visible":true,
+              "CursorEpsilonPosMs":0,
+              "CursorEpsilonNegMs":500
+            }
+          ]
+        },
+        {
+          "$id":"6",
+          "$type":"Microsoft.Psi.Visualization.VisualizationPanels.CanvasVisualizationPanel, Microsoft.Psi.Visualization.Windows",
+          "CompatiblePanelTypes":[1],
+          "DefaultCursorEpsilonNegMs":500,
+          "DefaultCursorEpsilonPosMs":0,
+          "RelativeWidth":40,
+          "Name":"Event Feed",
+          "Visible":true,
+          "Height":700.0,
+          "BackgroundColor":"#FF252526",
+          "VisualizationObjects":[
+            {
+              "$id":"7",
+              "$type":"SAAC.Visualizations.EventFeedVisualizationObject, Visualizations",
+              "StreamBinding":{
+                "$id":"8",
+                "PartitionName":"Server",
+                "SourceStreamName":"Module status",
+                "StreamName":"Module status",
+                "VisualizerStreamAdapterArguments":[],
+                "VisualizerSummarizerArguments":[]
+              },
+              "Name":"Event Feed — Module status + Validation",
+              "Visible":true,
+              "CursorEpsilonPosMs":0,
+              "CursorEpsilonNegMs":500
+            }
+          ]
+        }
+      ],
+      "CompatiblePanelTypes":[],
+      "Name":"Logigram Analysis",
+      "Visible":true,
+      "Height":700.0,
+      "BackgroundColor":"#FF252526",
+      "VisualizationObjects":[]
+    }
+  ]
+}}

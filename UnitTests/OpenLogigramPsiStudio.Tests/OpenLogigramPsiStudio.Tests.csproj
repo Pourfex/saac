@@ -18,4 +18,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Applications\OpenLogigramPsiStudio\OpenLogigramPsiStudio.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\Layouts\Logigram.plo" Link="Logigram.plo" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Applications\OpenLogigramPsiStudio\README.md" Link="LayoutPackREADME.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

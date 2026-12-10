@@ -109,7 +109,7 @@ Analysis is path-only (no `--pretest` on `Logigram1Analysis.exe`). `Run-Logigram
 | `-PreTest` / `-Session` | (unset) | Optional PreTest / session for Analysis input+output, GazeHits Server, DelayVideo, and Open. When set to a non-`.081` value, scopes artifacts: `Casper5.PreTest.023.pds` (session-only input), `.Logigram1Analysis.pds`, `.Spike42GazeHits`, `.PostProcess`. Default / `.081` DelayVideo stays `Casper5.PostProcess`; non-`.081` isolation requires this explicit override (Decision B sole non-`.081` alone stays unscoped). When omitted: prefer `PreTest.081`, else sole session, else fail asking for `-PreTest`. |
 | `-Logigram1Config` | `Applications\Logigram1Analysis\logigram1.json` | Analysis config. |
 | `-PsiStudio` | `..\psi\...\Microsoft.Psi.PsiStudio.exe` (Release net472) | PsiStudio exe. |
-| `-Layout` | `Logigram` | PsiStudio layout name. |
+| `-Layout` | `Logigram` | PsiStudio layout name. Install `Layouts/Logigram.plo` at `Documents\PsiStudio\Layouts\Logigram.plo`; the pack is one auto/pin Logigram Graph + one Event Feed. If customized, save those same two panels once under the name passed here. |
 | `-NoLaunch` | off | Build combined `.pds` but do not start PsiStudio. |
 | `-VideoDelaySec` | `0` | Signed seconds for the opt-in `DelayVideo` step (`Applications/DelayedStreamCopy`): sibling store/partition `PostProcess` with `FullScreen` (same name/payload/type) at OT + delay. Out-root `Casper5.PostProcess` by default; `Casper5.<PreTest>.PostProcess` only with explicit non-`.081` `-PreTest`. Independent of `-ScrubDelaySec`. |
 
