@@ -909,6 +909,19 @@ namespace SAAC.Visualizations
                 return;
             }
 
+            // ComboBox ItemsSource is a CollectionView — mutate only on the Dispatcher thread.
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(() => this.RememberBatteryIdOnDispatcher(batteryId)));
+                return;
+            }
+
+            this.RememberBatteryIdOnDispatcher(batteryId);
+        }
+
+        private void RememberBatteryIdOnDispatcher(int batteryId)
+        {
             string label = batteryId.ToString(CultureInfo.InvariantCulture);
             if (this.BatteryFocusOptions.Contains(label))
             {
@@ -937,12 +950,24 @@ namespace SAAC.Visualizations
 
         private void ResetBatteryFocusOptions()
         {
-            this.BatteryFocusOptions.Clear();
-            this.BatteryFocusOptions.Add(AutoBatteryFocusLabel);
-            if (!this.followCursorBattery && this.batteryId > 0)
+            void Reset()
             {
-                this.RememberBatteryId(this.batteryId);
+                this.BatteryFocusOptions.Clear();
+                this.BatteryFocusOptions.Add(AutoBatteryFocusLabel);
+                if (!this.followCursorBattery && this.batteryId > 0)
+                {
+                    this.RememberBatteryIdOnDispatcher(this.batteryId);
+                }
             }
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(Reset));
+                return;
+            }
+
+            Reset();
         }
 
         private void TryBindOutcomeCompanion()
